@@ -40,11 +40,14 @@ import com.manjugroups.m_connect.ui.home.setCpVisitOutcomeConfirmed
 import com.manjugroups.m_connect.ui.common.preferredCpClientName
 import com.manjugroups.m_connect.ui.common.preferredCpClientPhone
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import com.manjugroups.m_connect.ui.common.showOnce
+import com.manjugroups.m_connect.audio.LiveTranscriptStreamer
 import com.manjugroups.m_connect.audio.MeetingAudioRecorder
+import com.manjugroups.m_connect.ui.common.ButtonLoader
 import com.manjugroups.m_connect.audio.MeetingAudioUploadWorker
 import com.google.android.material.button.MaterialButton
 
@@ -123,6 +126,11 @@ class SiteVisitOverviewFragment : BottomSheetDialogFragment() {
     private var svBdoStaffId: String? = null
     private var currentEffStatus: String = ""
     private var btnStartCounselling: MaterialButton? = null
+    // Opened from the QR sheet's Start counselling: press Start Counselling
+    // once the visit has loaded (MMS-278).
+    private var autoStartCounsellingPending = false
+    // Waiting for the live session before the recording starts.
+    private var counsellingStarting = false
     private var btnAssignFollowUpCp: MaterialButton? = null
     // Fleet "completed offline" — the admin marked this SV as done without a
     // live trip. The site incharge must record the outcome. Bypass the normal
@@ -281,6 +289,8 @@ class SiteVisitOverviewFragment : BottomSheetDialogFragment() {
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
         session = SessionManager(requireContext())
+        autoStartCounsellingPending = savedInstanceState == null &&
+            arguments?.getBoolean(ARG_AUTO_START_COUNSELLING, false) == true
 
         // Initialize UI elements
         tvTitle = view.findViewById(R.id.tvOverviewTitle)
@@ -1398,14 +1408,23 @@ class SiteVisitOverviewFragment : BottomSheetDialogFragment() {
     private fun beginCounselling(micAllowed: Boolean) {
         val id = visitId?.takeIf { it.isNotBlank() } ?: return
         val app = context?.applicationContext ?: return
-        counsellingStartedHere = true
-        val recording = micAllowed && MeetingAudioRecorder.start(
-            app,
-            MeetingAudioRecorder.svKey(id),
-            "Recording the counselling session",
-        )
-        applyCounsellingGate()
+        if (counsellingStarting) return
+        counsellingStarting = true
+        btnStartCounselling?.let { ButtonLoader.start(it, "Starting") }
         viewLifecycleOwner.lifecycleScope.launch {
+            // Live text in the Airix console when the server allows it. It
+            // never holds the recording up for more than a few seconds.
+            val liveStream = if (micAllowed) openLiveTranscript(id) else null
+            btnStartCounselling?.let { ButtonLoader.stop(it) }
+            counsellingStarting = false
+            counsellingStartedHere = true
+            val recording = micAllowed && MeetingAudioRecorder.start(
+                app,
+                MeetingAudioRecorder.svKey(id),
+                "Recording the counselling session",
+                liveStream,
+            )
+            applyCounsellingGate()
             if (!saveCounsellingStart(id)) {
                 toastSafe("Couldn't save the counselling start. Check the connection.")
             }
@@ -1418,6 +1437,29 @@ class SiteVisitOverviewFragment : BottomSheetDialogFragment() {
                 applyCounsellingGate()
             }
         }
+    }
+
+    /**
+     * Opens an Airix live session for this SV (MMS-278), or null to record
+     * without live text: switched off, not allowed, slow or failing network.
+     * The renew lambda keeps only the API and token, not this screen.
+     */
+    private suspend fun openLiveTranscript(id: String): LiveTranscriptStreamer? {
+        val api = geoApi
+        val token = session.bearerToken
+        val fetchUrl: suspend () -> String? = {
+            withTimeoutOrNull(LIVE_SESSION_TIMEOUT_MS) {
+                try {
+                    api.createSiteVisitLiveSession(token, SiteVisitIdRequest(id))
+                } catch (error: kotlinx.coroutines.CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    null
+                }
+            }?.takeIf { it.success && it.enabled }?.wsUrl?.takeIf { it.startsWith("ws") }
+        }
+        val url = fetchUrl() ?: return null
+        return LiveTranscriptStreamer.open(url, fetchUrl)
     }
 
     /** Red Stop Recording: the recording uploads in the background, then Outcome opens. */
@@ -1552,6 +1594,15 @@ class SiteVisitOverviewFragment : BottomSheetDialogFragment() {
         btnStopRecording?.removeCallbacks(recordingTicker)
         if (showStop && recordingHere) btnStopRecording?.post(recordingTicker)
         else if (showStop && btnStopRecording?.isEnabled == true) btnStopRecording?.text = "Stop Recording"
+
+        // Same as tapping Start Counselling, only once, and only while that
+        // button is showing for the Site Incharge.
+        if (autoStartCounsellingPending && showStart) {
+            autoStartCounsellingPending = false
+            if (isSiteInchargeHere()) {
+                btnStartCounselling?.post { if (isAdded && !counsellingStartedHere) onStartCounsellingClicked() }
+            }
+        }
     }
 
     private fun canAssignFollowUpCp(): Boolean {
@@ -2306,6 +2357,8 @@ class SiteVisitOverviewFragment : BottomSheetDialogFragment() {
         private const val ARG_TRAVEL_MODE = "arg_travel_mode"
         private const val ARG_VEHICLE_PREFERENCE = "arg_vehicle_preference"
         private const val ARG_LEAD_TEMPERATURE = "arg_lead_temperature"
+        private const val ARG_AUTO_START_COUNSELLING = "arg_auto_start_counselling"
+        private const val LIVE_SESSION_TIMEOUT_MS = 4_000L
 
         fun forVisit(visit: TodayVisit): SiteVisitOverviewFragment {
             return SiteVisitOverviewFragment().apply {
@@ -2329,12 +2382,14 @@ class SiteVisitOverviewFragment : BottomSheetDialogFragment() {
         fun forScannedVisit(
             siteVisitId: String,
             leadTemperature: String?,
+            autoStartCounselling: Boolean = false,
         ): SiteVisitOverviewFragment {
             return SiteVisitOverviewFragment().apply {
                 arguments = Bundle().apply {
                     putString(ARG_VISIT_ID, siteVisitId)
                     putString(ARG_STATUS, "consulting")
                     putString(ARG_LEAD_TEMPERATURE, leadTemperature)
+                    putBoolean(ARG_AUTO_START_COUNSELLING, autoStartCounselling)
                 }
             }
         }

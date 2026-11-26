@@ -144,6 +144,8 @@ class QrScannerFragment : Fragment() {
                 siteVisitId = siteVisitId,
                 leadTemperature =
                     result.getString(SiteVisitCounsellingConfirmBottomSheet.KEY_LEAD_TEMPERATURE),
+                startRecording =
+                    result.getBoolean(SiteVisitCounsellingConfirmBottomSheet.KEY_START_RECORDING, false),
             )
         }
 
@@ -536,6 +538,9 @@ class QrScannerFragment : Fragment() {
                         (scanAuthorized && canStartNow),
                     canRecordOutcome = visit.canRecordOutcome ||
                         (scanAuthorized && canRecordNow),
+                    // The Site Incharge's tap also starts counselling + recording.
+                    startsRecording = !myStaffId.isNullOrBlank() &&
+                        myStaffId == visit.inchargeStaff?.id,
                 ).showOnce(parentFragmentManager, "SiteVisitCounsellingConfirmBottomSheet")
             } catch (error: Exception) {
                 if (_binding == null) return@launch
@@ -585,7 +590,11 @@ class QrScannerFragment : Fragment() {
 
     /** Open the SV outcome page for a visit already on counselling — no status
      *  change, just navigation (the authorised viewer records the outcome there). */
-    private fun openSiteVisitOutcome(siteVisitId: String, leadTemperature: String?) {
+    private fun openSiteVisitOutcome(
+        siteVisitId: String,
+        leadTemperature: String?,
+        autoStartCounselling: Boolean = false,
+    ) {
         val root = _binding?.root ?: return
         // This can be invoked synchronously from a setFragmentResult dispatch (the
         // countdown's onFinish), during which this fragment may be mid-transition and
@@ -596,7 +605,7 @@ class QrScannerFragment : Fragment() {
             val fm = parentFragmentManager
             fm.popBackStackImmediate()
             SiteVisitOverviewFragment
-                .forScannedVisit(siteVisitId, leadTemperature)
+                .forScannedVisit(siteVisitId, leadTemperature, autoStartCounselling)
                 .showOnce(fm, "SiteVisitOutcomeAfterQr")
         }
     }
@@ -604,6 +613,7 @@ class QrScannerFragment : Fragment() {
     private fun markSiteVisitOnCounselling(
         siteVisitId: String,
         leadTemperature: String?,
+        startRecording: Boolean = false,
     ) {
         viewLifecycleOwner.lifecycleScope.launch {
             val outcome = runCatching {
@@ -615,10 +625,10 @@ class QrScannerFragment : Fragment() {
             if (_binding == null) return@launch
             val response = outcome.getOrNull()
             if (response?.success == true) {
-                // MMS-278: anyone may scan; the recording starts only when the
-                // Site Incharge taps Start Counselling on the SV page.
-                toastSafe("Client is On Site")
-                openSiteVisitOutcome(siteVisitId, leadTemperature)
+                // MMS-278: anyone may scan. For the Site Incharge the same tap
+                // starts counselling: the SV page starts the recording itself.
+                toastSafe(if (startRecording) "Client is On Site. Recording starts." else "Client is On Site")
+                openSiteVisitOutcome(siteVisitId, leadTemperature, autoStartCounselling = startRecording)
             } else {
                 // Counselling did NOT start (route missing, not authorised, or an
                 // invalid transition). The SV status never advanced, so opening

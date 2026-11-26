@@ -27,6 +27,10 @@ import java.io.File
  *
  * Files are kept in the app's private storage until [MeetingAudioUploadWorker]
  * uploads them, so a closed app or a weak signal never loses a recording.
+ *
+ * With a [LiveTranscriptStreamer] (SV counselling, live text on) the mic goes
+ * through [PcmAacRecorder] so the same audio also streams live; if that can't
+ * start, the normal MediaRecorder recording runs without live text.
  */
 object MeetingAudioRecorder {
 
@@ -42,6 +46,8 @@ object MeetingAudioRecorder {
     private const val MAX_DURATION_MS = 4 * 60 * 60 * 1000
 
     private var recorder: MediaRecorder? = null
+    private var pcmRecorder: PcmAacRecorder? = null
+    private var live: LiveTranscriptStreamer? = null
     private var activeKey: String? = null
     private var activeFile: File? = null
     private var startedAt: Long = 0L
@@ -55,26 +61,41 @@ object MeetingAudioRecorder {
         ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
             PackageManager.PERMISSION_GRANTED
 
+    private fun running(): Boolean = recorder != null || pcmRecorder != null
+
     @Synchronized
     fun isRecording(key: String? = null): Boolean =
-        recorder != null && (key == null || key == activeKey)
+        running() && (key == null || key == activeKey)
 
     @Synchronized
-    fun activeKey(): String? = if (recorder != null) activeKey else null
+    fun activeKey(): String? = if (running()) activeKey else null
 
     @Synchronized
-    fun elapsedMs(): Long = if (recorder != null) System.currentTimeMillis() - startedAt else 0L
+    fun elapsedMs(): Long = if (running()) System.currentTimeMillis() - startedAt else 0L
 
     /**
      * Starts recording for [key]. Returns false (and records nothing) when the
      * microphone permission is missing or the recorder cannot start. A
-     * recording already running for the same key is kept.
+     * recording already running for the same key is kept. [liveStream], when
+     * given, also receives the audio for the live transcript; it is closed
+     * when the recording stops (or right away if it can't be used).
      */
     @Synchronized
-    fun start(context: Context, key: String, title: String): Boolean {
-        if (recorder != null && activeKey == key) return true
-        if (!hasMicPermission(context)) return false
-        if (recorder != null) {
+    fun start(
+        context: Context,
+        key: String,
+        title: String,
+        liveStream: LiveTranscriptStreamer? = null,
+    ): Boolean {
+        if (running() && activeKey == key) {
+            liveStream?.end()
+            return true
+        }
+        if (!hasMicPermission(context)) {
+            liveStream?.end()
+            return false
+        }
+        if (running()) {
             // A different visit is still recording: close it and upload it in
             // the background, so that recording is never lost.
             stopInternal(context)?.let { MeetingAudioUploadWorker.enqueueForKey(context, it) }
@@ -85,6 +106,17 @@ object MeetingAudioRecorder {
         // (an MP4 file without its index is not).
         val file = File(dir, "${safeKey}_${System.currentTimeMillis()}.aac")
         maxDurationReached = false
+        if (liveStream != null) {
+            val pcm = PcmAacRecorder(file, MAX_DURATION_MS.toLong(), liveStream::onPcm)
+            if (pcm.start()) {
+                pcmRecorder = pcm
+                live = liveStream
+                return begin(context, key, file, title)
+            }
+            // Mic or encoder refused: record as before, without live text.
+            liveStream.end()
+            runCatching { file.delete() }
+        }
         val created = runCatching {
             val mr = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 MediaRecorder(context)
@@ -115,6 +147,11 @@ object MeetingAudioRecorder {
             return false
         }
         recorder = created
+        return begin(context, key, file, title)
+    }
+
+    /** Common bookkeeping once a recorder runs: prefs + foreground service. */
+    private fun begin(context: Context, key: String, file: File, title: String): Boolean {
         activeKey = key
         activeFile = file
         startedAt = System.currentTimeMillis()
@@ -139,7 +176,7 @@ object MeetingAudioRecorder {
      */
     @Synchronized
     fun recoverInterrupted(context: Context) {
-        if (recorder != null) return
+        if (running()) return
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val key = prefs.getString(PREF_KEY, null)
         val path = prefs.getString(PREF_PATH, null)
@@ -155,20 +192,29 @@ object MeetingAudioRecorder {
     /** Stops the recording for [key] (any key when null) and returns its file. */
     @Synchronized
     fun stop(context: Context, key: String? = null): Recording? {
-        if (recorder == null) return null
+        if (!running()) return null
         if (key != null && key != activeKey) return null
         return stopInternal(context)
     }
 
     private fun stopInternal(context: Context): Recording? {
-        val mr = recorder ?: return null
+        val mr = recorder
+        val pcm = pcmRecorder
+        if (mr == null && pcm == null) return null
         val key = activeKey
         val file = activeFile
         val duration = System.currentTimeMillis() - startedAt
         // After the max duration the recorder has already stopped itself.
-        val stopped = runCatching { mr.stop() }.isSuccess || maxDurationReached
-        runCatching { mr.release() }
+        val stopped = if (pcm != null) {
+            pcm.stop()
+        } else {
+            runCatching { mr?.stop() }.isSuccess || maxDurationReached
+        }
+        runCatching { mr?.release() }
         recorder = null
+        pcmRecorder = null
+        live?.end()
+        live = null
         activeKey = null
         activeFile = null
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().apply()

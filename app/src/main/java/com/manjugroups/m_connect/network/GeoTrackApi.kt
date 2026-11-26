@@ -583,6 +583,17 @@ interface GeoTrackApi {
         @Query("id") id: String,
     ): CpAiSuggestionResponse
 
+    /**
+     * Airix live session for the counselling recording (MMS-278): the phone
+     * streams the mic to [SvLiveSessionResponse.wsUrl] so the text shows live
+     * in the Airix console. `enabled = false` means record without live text.
+     */
+    @POST("api/marketing/siteVisits/liveSession")
+    suspend fun createSiteVisitLiveSession(
+        @Header("Authorization") token: String,
+        @Body body: SiteVisitIdRequest,
+    ): SvLiveSessionResponse
+
     /** AI outcome suggestion from the counselling transcript (MMS-278). */
     @GET("api/marketing/siteVisits/aiSuggestion")
     suspend fun getSiteVisitAiSuggestion(
@@ -2130,6 +2141,16 @@ data class SvAiSuggestionResponse(
     val status: String? = null,
     val error: String? = null,
     val suggestion: SvAiSuggestion? = null,
+)
+
+/** MMS-278: Airix live session for the SV counselling recording. */
+data class SvLiveSessionResponse(
+    val success: Boolean = false,
+    val enabled: Boolean = false,
+    val sessionId: String? = null,
+    val wsUrl: String? = null,
+    val expiresAt: String? = null,
+    val error: String? = null,
 )
 
 /** MMS-278: CP meeting AI suggestion; `outcomeLabel` is ready to show. */

@@ -9,6 +9,10 @@ import android.graphics.RectF
 import android.graphics.drawable.Animatable
 import android.graphics.drawable.Drawable
 import android.os.SystemClock
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.method.SingleLineTransformationMethod
+import android.text.style.ReplacementSpan
 import android.view.View
 import android.view.ViewGroup
 import android.view.animation.LinearInterpolator
@@ -21,7 +25,8 @@ import kotlin.math.cos
 
 /**
  * The one button loading state for the whole app: a small spinner next to an
- * in-progress label ("Signing in", "Saving"), in the button's own text colour.
+ * in-progress label ("Signing in", "Saving"), in the button's own text colour,
+ * centred together on the button.
  *
  *   ButtonLoader.start(binding.btnSubmit, "Saving")
  *   ...
@@ -47,23 +52,31 @@ object ButtonLoader {
         val materialIconGravity: Int,
         val materialIconPadding: Int,
         val spinner: SpinnerDrawable,
+        /** The spinner sits inside the text, right before the label. */
+        val inline: Boolean,
+        val gap: Int,
     )
 
     fun isLoading(button: View): Boolean = button.getTag(R.id.button_loader_state) is State
 
     fun start(button: View, label: CharSequence) {
-        if (isLoading(button)) {
-            labelOf(button)?.text = label
+        (button.getTag(R.id.button_loader_state) as? State)?.let { state ->
+            state.label.text =
+                if (state.inline) withInlineSpinner(state.spinner, label, state.gap) else label
             return
         }
         val textView = labelOf(button) ?: return
+        val material = textView as? MaterialButton
+        val inline = material == null && keepsSpans(textView)
         val spinner = SpinnerDrawable(
             host = textView,
             color = textView.currentTextColor,
-            sizePx = dp(textView, 18),
+            // Inline it must fit the text line, so a wrap_content button
+            // doesn't change height while loading.
+            sizePx = if (inline) inlineSpinnerSize(textView) else dp(textView, 18),
             strokePx = dp(textView, 2).toFloat(),
         )
-        val material = textView as? MaterialButton
+        val gap = dp(button, 8)
         val state = State(
             label = textView,
             text = textView.text,
@@ -76,24 +89,32 @@ object ButtonLoader {
             materialIconGravity = material?.iconGravity ?: 0,
             materialIconPadding = material?.iconPadding ?: 0,
             spinner = spinner,
+            inline = inline,
+            gap = gap,
         )
         button.setTag(R.id.button_loader_state, state)
 
         // Keep the width so the button doesn't jump when the label changes.
         if (button.width > 0) button.minimumWidth = button.width
-        val gap = dp(button, 8)
+        spinner.setBounds(0, 0, spinner.intrinsicWidth, spinner.intrinsicHeight)
         if (material != null) {
             material.icon = spinner
             material.iconGravity = MaterialButton.ICON_GRAVITY_TEXT_START
             material.iconPadding = gap
             material.iconTint = null
+            textView.text = label
+        } else if (inline) {
+            // A compound drawable sits at the view's edge, so on a wide
+            // centred button (match_parent TextView) the spinner was far
+            // left of the text. Inside the text it stays next to the label,
+            // and the two are centred together.
+            textView.text = withInlineSpinner(spinner, label, gap)
         } else {
-            spinner.setBounds(0, 0, spinner.intrinsicWidth, spinner.intrinsicHeight)
             val d = textView.compoundDrawablesRelative
             textView.setCompoundDrawablesRelative(spinner, d[1], d[2], d[3])
             textView.compoundDrawablePadding = gap
+            textView.text = label
         }
-        textView.text = label
         spinner.start()
         // Taps are ignored without greying the button out (a disabled
         // MaterialButton loses its colour).
@@ -112,7 +133,7 @@ object ButtonLoader {
             material.icon = state.materialIcon
             material.iconGravity = state.materialIconGravity
             material.iconPadding = state.materialIconPadding
-        } else {
+        } else if (!state.inline) {
             val d = textView.compoundDrawablesRelative
             textView.setCompoundDrawablesRelative(state.startDrawable, d[1], d[2], d[3])
             textView.compoundDrawablePadding = state.padding
@@ -147,6 +168,64 @@ object ButtonLoader {
 
     private fun dp(view: View, value: Int): Int =
         (value * view.resources.displayMetrics.density).toInt()
+
+    /**
+     * Spans survive only with no text transformation or the single-line one;
+     * all-caps drops them on older Android, so those keep the edge drawable.
+     */
+    private fun keepsSpans(textView: TextView): Boolean {
+        val method = textView.transformationMethod
+        return method == null || method is SingleLineTransformationMethod
+    }
+
+    private fun inlineSpinnerSize(textView: TextView): Int {
+        val metrics = textView.paint.fontMetricsInt
+        val lineHeight = metrics.descent - metrics.ascent
+        return lineHeight.coerceIn(dp(textView, 12), dp(textView, 18))
+    }
+
+    private fun withInlineSpinner(spinner: Drawable, label: CharSequence, gap: Int): CharSequence =
+        SpannableStringBuilder("\uFFFC").apply {
+            setSpan(InlineDrawableSpan(spinner, gap), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            append(label)
+        }
+
+    /** Draws [drawable] centred on the text line, followed by [gapPx]. */
+    private class InlineDrawableSpan(
+        private val drawable: Drawable,
+        private val gapPx: Int,
+    ) : ReplacementSpan() {
+        override fun getSize(
+            paint: Paint,
+            text: CharSequence?,
+            start: Int,
+            end: Int,
+            fm: Paint.FontMetricsInt?,
+        ): Int {
+            // Keep the line height of the text itself.
+            if (fm != null) paint.getFontMetricsInt(fm)
+            return drawable.bounds.width() + gapPx
+        }
+
+        override fun draw(
+            canvas: Canvas,
+            text: CharSequence?,
+            start: Int,
+            end: Int,
+            x: Float,
+            top: Int,
+            y: Int,
+            bottom: Int,
+            paint: Paint,
+        ) {
+            val metrics = paint.fontMetricsInt
+            val centerY = y + (metrics.ascent + metrics.descent) / 2f
+            canvas.save()
+            canvas.translate(x, centerY - drawable.bounds.height() / 2f)
+            drawable.draw(canvas)
+            canvas.restore()
+        }
+    }
 
     /**
      * A rotating arc that grows and shrinks. Self-contained: it drives its own

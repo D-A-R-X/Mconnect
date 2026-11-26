@@ -2,6 +2,8 @@ package com.manjugroups.m_connect.ui.marketing
 
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
 import android.os.Bundle
 import android.text.InputFilter
 import android.util.TypedValue
@@ -18,11 +20,13 @@ import android.widget.RadioGroup
 import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.TextView
+import androidx.core.content.ContextCompat
 import androidx.core.os.bundleOf
 import androidx.fragment.app.setFragmentResult
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.bottomsheet.BottomSheetDialogFragment
 import com.google.android.material.button.MaterialButton
+import com.manjugroups.m_connect.R
 import com.manjugroups.m_connect.auth.SessionManager
 import com.manjugroups.m_connect.network.GeoTrackApi
 import com.manjugroups.m_connect.network.SiteVisitOutcomeAnswersRequest
@@ -99,6 +103,7 @@ class SvOutcomeQuestionsBottomSheet : BottomSheetDialogFragment() {
                 root.addView(box)
             }
             etOtherReason = EditText(ctx).apply {
+                roundedField()
                 hint = "Type the other reason"
                 filters = arrayOf(InputFilter.LengthFilter(SvOutcomeAnswers.OTHER_REASON_MAX))
                 visibility = View.GONE
@@ -111,6 +116,7 @@ class SvOutcomeQuestionsBottomSheet : BottomSheetDialogFragment() {
 
         root.addView(label("Detailed Remarks *"))
         etRemarks = EditText(ctx).apply {
+            roundedField()
             hint = "What the client said and what happens next"
             minLines = 3
             gravity = Gravity.TOP or Gravity.START
@@ -226,7 +232,32 @@ class SvOutcomeQuestionsBottomSheet : BottomSheetDialogFragment() {
         val labels = listOf("Choose") + options.map { it.label }
         return Spinner(requireContext()).apply {
             adapter = ArrayAdapter(requireContext(), android.R.layout.simple_spinner_dropdown_item, labels)
+            // Rounded box like the app's other form fields, with the arrow
+            // drawn on the right (a custom background replaces the default one).
+            val arrow = ContextCompat.getDrawable(requireContext(), R.drawable.ic_chevron_down)?.mutate()?.apply {
+                setTint(Color.parseColor("#667085"))
+            }
+            background = if (arrow == null) roundedBox() else LayerDrawable(arrayOf(roundedBox(), arrow)).apply {
+                setLayerGravity(1, Gravity.END or Gravity.CENTER_VERTICAL)
+                setLayerSize(1, dp(18), dp(18))
+                setLayerInsetEnd(1, dp(12))
+            }
+            setPadding(dp(4), 0, dp(36), 0)
+            minimumHeight = dp(48)
         }
+    }
+
+    /** White box, 1dp grey border, 10dp corners (bg_cp_creation_input_box). */
+    private fun roundedBox() = GradientDrawable().apply {
+        shape = GradientDrawable.RECTANGLE
+        cornerRadius = dp(10).toFloat()
+        setColor(Color.WHITE)
+        setStroke(dp(1), Color.parseColor("#D0D5DD"))
+    }
+
+    private fun EditText.roundedField() {
+        background = roundedBox()
+        setPadding(dp(12), dp(12), dp(12), dp(12))
     }
 
     private fun title(text: String) = TextView(requireContext()).apply {
