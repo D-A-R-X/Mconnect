@@ -29,6 +29,7 @@ import com.manjugroups.m_connect.network.GeoTrackApi
 import com.manjugroups.m_connect.network.MarkClientMetRequest
 import com.manjugroups.m_connect.network.SetOutcomeRequest
 import com.manjugroups.m_connect.network.SetSiteVisitOutcomeRequest
+import com.manjugroups.m_connect.network.SiteVisitIdRequest
 // SiteVisitIdRequest import removed — the mobile no longer fires
 // markSiteVisitPickedUp / markSiteVisitArrivedSite / markSiteVisitDropped.
 // Trip-state advancement is web-only now (see wireStepperReadOnlyHint).
@@ -43,6 +44,9 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import com.manjugroups.m_connect.ui.common.showOnce
+import com.manjugroups.m_connect.audio.MeetingAudioRecorder
+import com.manjugroups.m_connect.audio.MeetingAudioUploadWorker
+import com.google.android.material.button.MaterialButton
 
 class SiteVisitOverviewFragment : BottomSheetDialogFragment() {
 
@@ -79,6 +83,47 @@ class SiteVisitOverviewFragment : BottomSheetDialogFragment() {
     // mirroring the backend setOutcome contract. Driver-boosted stepper
     // position (e.g. a cab that reached "on site") must NOT open it.
     private var outcomeStatusEligible: Boolean = false
+    // SV & CP update flow (MMS-278). The client's QR scan moves the SV to On
+    // Site; "Counselling" then opens the two outcomes (Booking / Booking
+    // Follow Up). After Booking Follow Up the Site Incharge assigns a CP.
+    private var isQrScannedIn: Boolean = false
+    // Start Counselling → red Stop Recording → Outcome (MMS-278).
+    private var counsellingStartedOnServer: Boolean = false
+    private var counsellingStoppedOnServer: Boolean = false
+    private var counsellingStartedHere: Boolean = false
+    private var outcomeChoicesOpen: Boolean = false
+    private var btnStopRecording: MaterialButton? = null
+    private var btnOpenOutcome: MaterialButton? = null
+    // AI outcome suggestion from the counselling transcript (MMS-278).
+    private var tvAiSuggestion: TextView? = null
+    private var aiSuggestion: com.manjugroups.m_connect.network.SvAiSuggestion? = null
+    private var aiPollJob: kotlinx.coroutines.Job? = null
+    private val micPermissionLauncher = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
+    ) { granted -> beginCounselling(micAllowed = granted) }
+    private val recordingTicker = object : Runnable {
+        override fun run() {
+            val button = btnStopRecording ?: return
+            val id = visitId ?: return
+            if (!MeetingAudioRecorder.isRecording(MeetingAudioRecorder.svKey(id))) return
+            val seconds = MeetingAudioRecorder.elapsedMs() / 1000
+            button.text = String.format(
+                Locale.US,
+                "Stop Recording  %02d:%02d",
+                seconds / 60,
+                seconds % 60,
+            )
+            button.postDelayed(this, 1000)
+        }
+    }
+    private var svOutcome: String? = null
+    private var svFollowUpCpId: String? = null
+    private var svPickupAddress: String? = null
+    private var svInchargeStaffId: String? = null
+    private var svBdoStaffId: String? = null
+    private var currentEffStatus: String = ""
+    private var btnStartCounselling: MaterialButton? = null
+    private var btnAssignFollowUpCp: MaterialButton? = null
     // Fleet "completed offline" — the admin marked this SV as done without a
     // live trip. The site incharge must record the outcome. Bypass the normal
     // stepper gate so the buttons are immediately usable.
@@ -405,6 +450,9 @@ class SiteVisitOverviewFragment : BottomSheetDialogFragment() {
         // which unlock once the web pushes status >= on_site.
         wireStepperReadOnlyHint()
         wireBookingResult()
+        applyNewFlowStepperLayout()
+        installCounsellingAndAssignButtons()
+        wireNewFlowResults()
         parentFragmentManager.setFragmentResultListener(
             PostponeSiteVisitBottomSheet.RESULT_KEY,
             viewLifecycleOwner,
@@ -581,7 +629,7 @@ class SiteVisitOverviewFragment : BottomSheetDialogFragment() {
             lower in setOf("cancelled", "canceled", "no_show") -> "CANCELLED"
             lower == "postponed" -> "POSTPONED"
             lower in setOf("reached_cp", "reached cp") -> "REACHED CP"
-            lower in setOf("picked_up", "client_started") -> "PICKED FROM CP"
+            lower in setOf("picked_up", "client_started") -> "ENROUTE"
             lower in setOf("on_site", "arrived") -> "ON SITE"
             lower in setOf("consulting", "on_counselling", "on counselling") -> "ON COUNSELLING"
             lower == "picked_from_site" -> "PICKED FROM SITE"
@@ -595,7 +643,7 @@ class SiteVisitOverviewFragment : BottomSheetDialogFragment() {
             "COMPLETED" -> Color.parseColor("#027A48")
             "CANCELLED" -> Color.parseColor("#B42318")
             "POSTPONED" -> Color.parseColor("#B54708")
-            "REACHED CP", "PICKED FROM CP", "ON SITE", "ON COUNSELLING", "PICKED FROM SITE", "DROPPED" ->
+            "REACHED CP", "ENROUTE", "PICKED FROM CP", "ON SITE", "ON COUNSELLING", "PICKED FROM SITE", "DROPPED" ->
                 Color.parseColor("#B54708")
             else -> Color.parseColor("#004EEB")
         }
@@ -722,7 +770,8 @@ class SiteVisitOverviewFragment : BottomSheetDialogFragment() {
         return maxOf(statusContribution, driverBoost, vehicleBoost)
     }
 
-    private fun updateStepper(activeIndex: Int) {
+    private fun updateStepper(rawActiveIndex: Int) {
+        val activeIndex = newFlowStepIndex(rawActiveIndex)
         currentStepIndex = activeIndex
         val context = requireContext()
         val blueColor = Color.parseColor("#004EEB")
@@ -755,7 +804,7 @@ class SiteVisitOverviewFragment : BottomSheetDialogFragment() {
                 labelOwnConsulting, labelOwnDone,
             )
             val ownDefaultLabels = listOf(
-                "SCHEDULED", "CLIENT DEPARTURE", "ON SITE", "CONSULTING", "DONE",
+                "SCHEDULED", "CLIENT DEPARTURE", "ON SITE", "CONSULTING", "COMPLETED",
             )
             val ownIconResList = listOf(
                 R.drawable.ic_check_white, R.drawable.ic_car_outline,
@@ -825,8 +874,13 @@ class SiteVisitOverviewFragment : BottomSheetDialogFragment() {
                     ownStepLines[i]?.setBackgroundColor(if (show) blueColor else ownLineGray)
                 }
             } else {
-                for (c in ownCircles) (c?.parent as? View)?.visibility = View.VISIBLE
-                for (l in ownStepLines) l?.visibility = View.VISIBLE
+                // MMS-278: Client Departure / Consulting stay hidden in the new flow.
+                for ((i, c) in ownCircles.withIndex()) {
+                    (c?.parent as? View)?.visibility = if (i in OWN_HIDDEN_NODES) View.GONE else View.VISIBLE
+                }
+                for ((i, l) in ownStepLines.withIndex()) {
+                    l?.visibility = if (i in OWN_HIDDEN_LINES) View.GONE else View.VISIBLE
+                }
                 val ownLastIdx = ownCircles.size - 1
                 for (i in ownCircles.indices) {
                     val state = when {
@@ -903,8 +957,8 @@ class SiteVisitOverviewFragment : BottomSheetDialogFragment() {
                 labelOnSite, labelConsulting, labelPickedFromSite, labelDropped, labelDone,
             )
             val defaultLabels = listOf(
-                "SCHEDULED", "ASSIGNED", "REACHED CP", "PICKED FROM CP",
-                "ON SITE", "CONSULTING", "PICKED FROM SITE", "DROPPED", "DONE",
+                "SCHEDULED", "ASSIGNED", "REACHED CP", "ENROUTE",
+                "ON SITE", "CONSULTING", "PICKED FROM SITE", "DROPPED", "COMPLETED",
             )
             val iconResList = listOf(
                 R.drawable.ic_check_white, R.drawable.ic_car_outline, R.drawable.ic_map_pin,
@@ -985,8 +1039,13 @@ class SiteVisitOverviewFragment : BottomSheetDialogFragment() {
                 }
             } else {
                 // Normal progression — every node/line visible.
-                for (c in circles) (c?.parent as? View)?.visibility = View.VISIBLE
-                for (l in stepLines) l?.visibility = View.VISIBLE
+                // MMS-278: Consulting / Picked from Site / Dropped stay hidden (Fleet only).
+                for ((i, c) in circles.withIndex()) {
+                    (c?.parent as? View)?.visibility = if (i in CAB_HIDDEN_NODES) View.GONE else View.VISIBLE
+                }
+                for ((i, l) in stepLines.withIndex()) {
+                    l?.visibility = if (i in CAB_HIDDEN_LINES) View.GONE else View.VISIBLE
+                }
                 val lastIdx = circles.size - 1
                 for (i in circles.indices) {
                     // Consulting-gap: the SV can reach counselling while the fleet
@@ -1065,6 +1124,30 @@ class SiteVisitOverviewFragment : BottomSheetDialogFragment() {
                 btnOther?.setOnClickListener(lockedToast)
             }
         }
+        realignVisibleStepLines()
+        applyCounsellingGate()
+    }
+
+    /** Line row margins follow however many nodes are visible right now. */
+    private fun realignVisibleStepLines() {
+        if (isOwnVehicleSelected) {
+            val nodes = listOf(circleOwnScheduled, circleOwnClientDeparture, circleOwnOnSite, circleOwnConsulting, circleOwnDone)
+            alignStepLines(
+                stepLineOwn1?.parent as? View,
+                (circleOwnScheduled?.parent as? View)?.parent as? View,
+                nodes.count { (it?.parent as? View)?.visibility == View.VISIBLE },
+            )
+        } else {
+            val nodes = listOf(
+                circleScheduled, circleAssigned, circleReachedCp, circlePickedUp,
+                circleOnSite, circleConsulting, circlePickedFromSite, circleDropped, circleDone,
+            )
+            alignStepLines(
+                stepLine1?.parent as? View,
+                (circleScheduled?.parent as? View)?.parent as? View,
+                nodes.count { (it?.parent as? View)?.visibility == View.VISIBLE },
+            )
+        }
     }
 
     private fun lockOutcomeButtons(message: String) {
@@ -1093,13 +1176,23 @@ class SiteVisitOverviewFragment : BottomSheetDialogFragment() {
         ) { _, bundle ->
             val outcome = bundle.getString(CompleteCpVisitBottomSheet.KEY_OUTCOME)
             val label = when (outcome) {
-                "converted_to_booking" -> "Converted as Booking"
+                "converted_to_booking" -> "Booking"
                 "not_interested" -> "Client Not Interested"
                 "postponed", "follow_up" -> "Booking Follow Up"
                 "other" -> "Others"
                 else -> return@setFragmentResultListener
             }
 
+            visitId?.takeIf { it.isNotBlank() }?.let { id ->
+                finishSessionRecording(id)
+                // MMS-278: after Booking Follow Up the Site Incharge assigns a CP.
+                svOutcome = outcome
+                if ((outcome == "follow_up" || outcome == "postponed") && canAssignFollowUpCp()) {
+                    AssignFollowUpCpBottomSheet
+                        .newInstance(id, svPickupAddress)
+                        .showOnce(parentFragmentManager, "AssignFollowUpCpBottomSheet")
+                }
+            }
             updateStepper(8)
             bindStatusHeader("completed")
             visitId?.takeIf { it.isNotBlank() }?.let(::loadEnrichedDetail)
@@ -1126,9 +1219,383 @@ class SiteVisitOverviewFragment : BottomSheetDialogFragment() {
             toastSafe("Site visit id is missing")
             return
         }
+        // MMS-278: Booking and Booking Follow Up ask the outcome questions
+        // first; the existing sheet opens when they are saved.
+        if (outcome == SvOutcomeAnswers.OUTCOME_BOOKING || outcome == SvOutcomeAnswers.OUTCOME_FOLLOW_UP) {
+            SvOutcomeQuestionsBottomSheet
+                .newInstance(targetVisitId, outcome, aiSuggestion)
+                .showOnce(parentFragmentManager, "sv_outcome_questions_$outcome")
+            return
+        }
+        openExistingOutcomeSheet(targetVisitId, outcome)
+    }
+
+    private fun openExistingOutcomeSheet(siteVisitId: String, outcome: String) {
         CompleteCpVisitBottomSheet
-            .forSiteVisit(targetVisitId, outcome)
+            .forSiteVisit(siteVisitId, outcome)
             .showOnce(parentFragmentManager, "site_visit_${outcome}_outcome")
+    }
+
+    // ── SV & CP update flow (MMS-278) ───────────────────────────────
+
+    /**
+     * Stepper per the new flow. Cab: Scheduled · Assigned · Reached CP ·
+     * Enroute · On Site · Completed. Own vehicle: Scheduled · On Site ·
+     * Completed. The return trip (picked from site / dropped) stays on the
+     * Fleet screen only, so those nodes and Consulting are hidden.
+     */
+    private fun applyNewFlowStepperLayout() {
+        listOf(circleConsulting, circlePickedFromSite, circleDropped).forEach {
+            (it?.parent as? View)?.visibility = View.GONE
+        }
+        // Lines are coloured by index: keep 1-4 (up to On Site) and 8 (On Site → Completed).
+        listOf(stepLine5, stepLine6, stepLine7).forEach { it?.visibility = View.GONE }
+        listOf(circleOwnClientDeparture, circleOwnConsulting).forEach {
+            (it?.parent as? View)?.visibility = View.GONE
+        }
+        // Own lines: keep 2 (Scheduled → On Site) and 4 (On Site → Completed).
+        listOf(stepLineOwn1, stepLineOwn3).forEach { it?.visibility = View.GONE }
+        alignStepLines(stepLine1?.parent as? View, (circleScheduled?.parent as? View)?.parent as? View, 6)
+        alignStepLines(stepLineOwn2?.parent as? View, (circleOwnScheduled?.parent as? View)?.parent as? View, 3)
+    }
+
+    /** Lines start/end at the first/last node centre for [visibleNodes] equal columns. */
+    private fun alignStepLines(lineRow: View?, circleRow: View?, visibleNodes: Int) {
+        if (lineRow == null || circleRow == null || visibleNodes <= 1) return
+        circleRow.post {
+            val half = circleRow.width / visibleNodes / 2
+            val lp = lineRow.layoutParams as? ViewGroup.MarginLayoutParams ?: return@post
+            if (half > 0 && (lp.marginStart != half || lp.marginEnd != half)) {
+                lp.marginStart = half
+                lp.marginEnd = half
+                lineRow.layoutParams = lp
+            }
+        }
+    }
+
+    /**
+     * Maps the web-parity index onto the new flow. Completed once the outcome
+     * exists; On Site once the client QR was scanned (or an older SV is in a
+     * later status); otherwise at most Enroute, because the driver reaching the
+     * site is a Fleet milestone, not the SV status.
+     */
+    private fun newFlowStepIndex(raw: Int): Int {
+        // Cancelled / postponed / no-show keep the reached progress + their
+        // terminal node, exactly as before.
+        if (currentTerminalLabel != null) return raw
+        val cab = newFlowCabIndex(raw)
+        if (!isOwnVehicleSelected) return cab
+        // updateStepper translates 3 → own On Site and 8 → own Completed.
+        return when (cab) {
+            8 -> 8
+            4 -> 3
+            else -> 0
+        }
+    }
+
+    /** Cab-scale index (also drives the status header for both modes). */
+    private fun newFlowCabIndex(raw: Int): Int {
+        if (currentTerminalLabel != null) return raw
+        val completed = raw >= 8 || isOutcomeLocked || !svOutcome.isNullOrBlank()
+        val onSite = isQrScannedIn || currentEffStatus in setOf(
+            "on_site", "on site", "on_counselling", "on counselling", "consulting",
+            "picked_from_site", "picked from site", "dropped",
+        )
+        return when {
+            completed -> 8
+            onSite -> 4
+            else -> minOf(raw, 3)
+        }
+    }
+
+    private fun installCounsellingAndAssignButtons() {
+        val ctx = context ?: return
+        val buttons = layoutOutcomeButtons as? LinearLayout
+        if (buttons != null && btnStartCounselling == null) {
+            fun fullWidth() = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = dpPx(10) }
+            btnStartCounselling = MaterialButton(ctx).apply {
+                text = "Start Counselling"
+                isAllCaps = false
+                visibility = View.GONE
+                icon = ContextCompat.getDrawable(ctx, R.drawable.ic_chat_mic)
+                setOnClickListener { onStartCounsellingClicked() }
+            }
+            btnStopRecording = MaterialButton(ctx).apply {
+                text = "Stop Recording"
+                isAllCaps = false
+                visibility = View.GONE
+                setTextColor(Color.WHITE)
+                backgroundTintList = android.content.res.ColorStateList.valueOf(Color.parseColor("#D92D20"))
+                icon = ContextCompat.getDrawable(ctx, R.drawable.ic_chat_stop)
+                iconTint = android.content.res.ColorStateList.valueOf(Color.WHITE)
+                setOnClickListener { onStopRecordingClicked() }
+            }
+            btnOpenOutcome = MaterialButton(ctx).apply {
+                text = "Outcome"
+                isAllCaps = false
+                visibility = View.GONE
+                setOnClickListener {
+                    outcomeChoicesOpen = true
+                    applyCounsellingGate()
+                }
+            }
+            tvAiSuggestion = TextView(ctx).apply {
+                visibility = View.GONE
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                setTextColor(Color.parseColor("#5925DC"))
+                setPadding(dpPx(4), dpPx(2), dpPx(4), dpPx(8))
+            }
+            buttons.addView(btnStartCounselling, 0, fullWidth())
+            buttons.addView(btnStopRecording, 1, fullWidth())
+            buttons.addView(btnOpenOutcome, 2, fullWidth())
+            buttons.addView(tvAiSuggestion, 3, fullWidth())
+        }
+        val recordedParent = layoutOutcomeRecorded?.parent as? LinearLayout
+        if (recordedParent != null && btnAssignFollowUpCp == null) {
+            btnAssignFollowUpCp = MaterialButton(ctx).apply {
+                text = "Assign follow-up CP"
+                isAllCaps = false
+                visibility = View.GONE
+                setOnClickListener { openAssignFollowUpCp() }
+            }
+            val index = recordedParent.indexOfChild(layoutOutcomeRecorded) + 1
+            recordedParent.addView(
+                btnAssignFollowUpCp,
+                index,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ).apply { topMargin = dpPx(12) },
+            )
+        }
+    }
+
+    /** Start / Stop Counselling belong to this SV's Site Incharge (admin as backup). */
+    private fun isSiteInchargeHere(): Boolean {
+        val me = session.staffId
+        return (!me.isNullOrBlank() && me == svInchargeStaffId) || session.isAdmin
+    }
+
+    private fun onStartCounsellingClicked() {
+        if (!isSiteInchargeHere()) {
+            toastSafe("Only the Site Incharge can start counselling.")
+            return
+        }
+        val ctx = context ?: return
+        if (MeetingAudioRecorder.hasMicPermission(ctx)) beginCounselling(micAllowed = true)
+        else micPermissionLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
+    }
+
+    /**
+     * Start Counselling: recording starts automatically and the red Stop
+     * Recording button shows. The status does not change. Without the
+     * microphone nothing is recorded and the outcome opens right away, so
+     * nobody gets stuck.
+     */
+    private fun beginCounselling(micAllowed: Boolean) {
+        val id = visitId?.takeIf { it.isNotBlank() } ?: return
+        val app = context?.applicationContext ?: return
+        counsellingStartedHere = true
+        val recording = micAllowed && MeetingAudioRecorder.start(
+            app,
+            MeetingAudioRecorder.svKey(id),
+            "Recording the counselling session",
+        )
+        applyCounsellingGate()
+        viewLifecycleOwner.lifecycleScope.launch {
+            if (!saveCounsellingStart(id)) {
+                toastSafe("Couldn't save the counselling start. Check the connection.")
+            }
+            if (!recording) {
+                toastSafe(
+                    if (micAllowed) "The recording didn't start. The outcome opens without audio."
+                    else "Microphone is off, so this counselling is not recorded.",
+                )
+                saveCounsellingStop(id)
+                applyCounsellingGate()
+            }
+        }
+    }
+
+    /** Red Stop Recording: the recording uploads in the background, then Outcome opens. */
+    private fun onStopRecordingClicked() {
+        if (!isSiteInchargeHere()) {
+            toastSafe("The Site Incharge stops the recording on their phone.")
+            return
+        }
+        val id = visitId?.takeIf { it.isNotBlank() } ?: return
+        finishSessionRecording(id)
+        btnStopRecording?.isEnabled = false
+        btnStopRecording?.text = "Saving…"
+        viewLifecycleOwner.lifecycleScope.launch {
+            val saved = saveCounsellingStop(id)
+            if (!isAdded) return@launch
+            btnStopRecording?.isEnabled = true
+            btnStopRecording?.text = "Stop Recording"
+            toastSafe(
+                if (saved) "Recording saved. Tap Outcome."
+                else "Couldn't save. Check the connection and tap Stop Recording again.",
+            )
+            applyCounsellingGate()
+        }
+    }
+
+    /**
+     * Fetches the AI suggestion every 5 s for up to ~3 min while the outcome
+     * step is open. Never blocks the outcome: staff can pick by hand any time.
+     */
+    private fun startAiSuggestionPolling() {
+        val id = visitId?.takeIf { it.isNotBlank() } ?: return
+        if (aiSuggestion != null) {
+            renderAiSuggestion("completed", aiSuggestion)
+            return
+        }
+        if (aiPollJob?.isActive == true) return
+        aiPollJob = viewLifecycleOwner.lifecycleScope.launch {
+            repeat(36) {
+                val response = runCatching {
+                    geoApi.getSiteVisitAiSuggestion(session.bearerToken, id)
+                }.getOrNull()
+                if (!isAdded) return@launch
+                val status = response?.status
+                if (response?.success == true) {
+                    if (status == "disabled") {
+                        tvAiSuggestion?.visibility = View.GONE
+                        return@launch
+                    }
+                    renderAiSuggestion(status, response.suggestion)
+                    if (status == "completed" || status == "failed") {
+                        if (status == "completed") aiSuggestion = response.suggestion
+                        return@launch
+                    }
+                }
+                kotlinx.coroutines.delay(5_000)
+            }
+            if (isAdded && aiSuggestion == null) {
+                tvAiSuggestion?.text = "AI suggestion isn't ready yet. You can pick the outcome yourself."
+            }
+        }
+    }
+
+    private fun renderAiSuggestion(status: String?, suggestion: com.manjugroups.m_connect.network.SvAiSuggestion?) {
+        val label = tvAiSuggestion ?: return
+        label.visibility = View.VISIBLE
+        label.text = when {
+            status == "completed" && suggestion?.suggestedOutcome != null -> {
+                val outcome = if (suggestion.suggestedOutcome == SvOutcomeAnswers.OUTCOME_BOOKING) "Booking" else "Booking Follow Up"
+                val confidence = suggestion.confidence?.let { " ($it confidence)" }.orEmpty()
+                "✨ AI suggests: $outcome$confidence. The answers are pre-filled; you can change them."
+            }
+            status == "failed" -> "AI suggestion isn't available for this recording. Pick the outcome yourself."
+            else -> "✨ AI is listening to the recording… you can pick the outcome yourself meanwhile."
+        }
+    }
+
+    private suspend fun saveCounsellingStart(id: String): Boolean {
+        if (counsellingStartedOnServer) return true
+        val ok = runCatching {
+            geoApi.startSiteVisitCounselling(session.bearerToken, SiteVisitIdRequest(id)).success
+        }.getOrDefault(false)
+        if (ok) counsellingStartedOnServer = true
+        return ok
+    }
+
+    private suspend fun saveCounsellingStop(id: String): Boolean {
+        if (counsellingStoppedOnServer) return true
+        if (!saveCounsellingStart(id)) return false
+        val ok = runCatching {
+            geoApi.stopSiteVisitCounselling(session.bearerToken, SiteVisitIdRequest(id)).success
+        }.getOrDefault(false)
+        if (ok) counsellingStoppedOnServer = true
+        return ok
+    }
+
+    private fun dpPx(value: Int): Int =
+        TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value.toFloat(), resources.displayMetrics).toInt()
+
+    /**
+     * After the QR scan: Start Counselling → red Stop Recording → Outcome →
+     * Booking / Booking Follow Up. Older SVs (no QR scan time) keep showing the
+     * two outcome buttons directly. Only two outcomes remain.
+     */
+    private fun applyCounsellingGate() {
+        val outcomeOpen = !isOutcomeLocked && (outcomeStatusEligible || isFleetOutcomePending)
+        val id = visitId
+        val recordingHere = id != null && MeetingAudioRecorder.isRecording(MeetingAudioRecorder.svKey(id))
+        val started = counsellingStartedOnServer || counsellingStartedHere || recordingHere
+        val stopped = counsellingStoppedOnServer && !recordingHere
+        val newFlow = outcomeOpen && isQrScannedIn
+        val showStart = newFlow && !started
+        val showStop = newFlow && started && !stopped
+        val showOutcome = newFlow && started && stopped && !outcomeChoicesOpen
+        val showChoices = !newFlow || (started && stopped && outcomeChoicesOpen)
+
+        btnStartCounselling?.visibility = if (showStart) View.VISIBLE else View.GONE
+        btnStartCounselling?.alpha = if (isSiteInchargeHere()) 1f else 0.5f
+        btnStopRecording?.visibility = if (showStop) View.VISIBLE else View.GONE
+        btnStopRecording?.alpha = if (isSiteInchargeHere()) 1f else 0.5f
+        btnOpenOutcome?.visibility = if (showOutcome) View.VISIBLE else View.GONE
+        val choices = if (showChoices) View.VISIBLE else View.GONE
+        btnBooking?.visibility = choices
+        btnPostponed?.visibility = choices
+        btnNotInterested?.visibility = View.GONE
+        btnOther?.visibility = View.GONE
+        btnAssignFollowUpCp?.visibility = if (canAssignFollowUpCp()) View.VISIBLE else View.GONE
+
+        // AI suggestion: shown with the outcome step once the recording stopped.
+        val showAi = newFlow && started && stopped
+        if (showAi) startAiSuggestionPolling() else tvAiSuggestion?.visibility = View.GONE
+
+        btnStopRecording?.removeCallbacks(recordingTicker)
+        if (showStop && recordingHere) btnStopRecording?.post(recordingTicker)
+        else if (showStop && btnStopRecording?.isEnabled == true) btnStopRecording?.text = "Stop Recording"
+    }
+
+    private fun canAssignFollowUpCp(): Boolean {
+        val followUp = svOutcome == "follow_up" || svOutcome == "postponed"
+        if (!followUp || !svFollowUpCpId.isNullOrBlank()) return false
+        val me = session.staffId
+        val assignedToMe = !me.isNullOrBlank() && (me == svInchargeStaffId || me == svBdoStaffId)
+        return assignedToMe ||
+            session.hasPermission("marketing.siteVisits.scanConsulting") ||
+            session.hasPermission("marketing.cpVisits.assign")
+    }
+
+    private fun openAssignFollowUpCp() {
+        val id = visitId?.takeIf { it.isNotBlank() } ?: return
+        AssignFollowUpCpBottomSheet
+            .newInstance(id, svPickupAddress)
+            .showOnce(parentFragmentManager, "AssignFollowUpCpBottomSheet")
+    }
+
+    private fun wireNewFlowResults() {
+        parentFragmentManager.setFragmentResultListener(
+            SvOutcomeQuestionsBottomSheet.RESULT_KEY,
+            viewLifecycleOwner,
+        ) { _, bundle ->
+            val id = bundle.getString(SvOutcomeQuestionsBottomSheet.KEY_SITE_VISIT_ID)
+                ?.takeIf { it.isNotBlank() } ?: return@setFragmentResultListener
+            val outcome = bundle.getString(SvOutcomeQuestionsBottomSheet.KEY_OUTCOME)
+                ?.takeIf { it.isNotBlank() } ?: return@setFragmentResultListener
+            openExistingOutcomeSheet(id, outcome)
+        }
+        parentFragmentManager.setFragmentResultListener(
+            AssignFollowUpCpBottomSheet.RESULT_KEY,
+            viewLifecycleOwner,
+        ) { _, _ ->
+            visitId?.takeIf { it.isNotBlank() }?.let(::loadEnrichedDetail)
+        }
+    }
+
+    /** Outcome saved: stop the session recording and upload it in the background. */
+    private fun finishSessionRecording(siteVisitId: String) {
+        val appContext = context?.applicationContext ?: return
+        MeetingAudioRecorder.stop(appContext, MeetingAudioRecorder.svKey(siteVisitId))?.let { recording ->
+            MeetingAudioUploadWorker.enqueue(appContext, MeetingAudioUploadWorker.KIND_SV, siteVisitId, recording)
+        }
     }
 
     private fun loadEnrichedDetail(id: String) {
@@ -1203,7 +1670,7 @@ class SiteVisitOverviewFragment : BottomSheetDialogFragment() {
 
     private fun outcomeLabel(value: String?): Pair<String, Int> =
         when (value?.trim()?.lowercase(Locale.US)) {
-            "converted_to_booking", "converted", "booked" -> "Converted as Booking" to Color.parseColor("#067647")
+            "converted_to_booking", "converted", "booked" -> "Booking" to Color.parseColor("#067647")
             "not_interested" -> "Client Not Interested" to Color.parseColor("#B42318")
             "follow_up", "followup", "postponed" -> "Booking Follow Up" to Color.parseColor("#B54708")
             "cancelled", "canceled" -> "Site Visit Cancelled" to Color.parseColor("#475467")
@@ -1422,12 +1889,31 @@ class SiteVisitOverviewFragment : BottomSheetDialogFragment() {
             "on_counselling",
             "on counselling",
         )
+        currentEffStatus = effStatus.lowercase(Locale.US)
+        // The scan writes on_site, or on_counselling until the server's rollout switch is on.
+        isQrScannedIn = proposed?.qrScannedAt != null &&
+            currentEffStatus in setOf("on_site", "on site", "on_counselling", "on counselling")
+        svOutcome = proposed?.outcome
+        // Counselling state from the server (it may run on the Site Incharge's phone).
+        counsellingStartedOnServer = proposed?.counsellingStartedAt != null
+        counsellingStoppedOnServer = proposed?.counsellingStoppedAt != null
+        svFollowUpCpId = proposed?.followUpClientPlaceVisitId
+        svPickupAddress = proposed?.pickupAddress
+        svInchargeStaffId = proposed?.inchargeStaffId
+        svBdoStaffId = proposed?.bdoStaffId
         hasFleetArrived = proposed?.travelDeskArrivedAt != null
         hasFleetStart = proposed?.travelDeskStartedAt != null
         hasFleetOnSite = proposed?.travelDeskOnSiteAt != null
         currentTerminalLabel = terminalStepLabelFor(effStatus)
         isOutcomeLocked = isOutcomeAlreadyRecorded(visit)
         captureRecordedOutcome(visit)
+        // MMS-278: the outcome was saved (maybe from another phone or the web)
+        // while this phone still records the session: stop and upload it.
+        if (isOutcomeLocked) {
+            visitId?.takeIf { it.isNotBlank() }?.let { id ->
+                if (MeetingAudioRecorder.isRecording(MeetingAudioRecorder.svKey(id))) finishSessionRecording(id)
+            }
+        }
 
         // Vehicle type first — computeWebParityStepIndex reads it.
         isOwnVehicleSelected = proposed?.travelMode == "own_vehicle" || visit.vehiclePreference == "own_vehicle"
@@ -1450,7 +1936,8 @@ class SiteVisitOverviewFragment : BottomSheetDialogFragment() {
         // trip that was dropped back read "dropped" while the SV was still
         // "scheduled" (no client QR scan): the form opened and the server
         // refused it ("cannot set outcome from status scheduled"), 4 tries.
-        val serverAcceptsOutcome = isOutcomeStatusEligible(visit.status)
+        // MMS-278: a QR-scanned On Site SV takes the outcome too.
+        val serverAcceptsOutcome = isOutcomeStatusEligible(visit.status) || isQrScannedIn
         outcomeStatusEligible = serverAcceptsOutcome
         isFleetOutcomePending = serverAcceptsOutcome &&
             visit.completedOffline == true && visit.outcome.isNullOrBlank()
@@ -1465,7 +1952,7 @@ class SiteVisitOverviewFragment : BottomSheetDialogFragment() {
             // status. Agency trips advance via travelDesk* timestamps while
             // sv.status stays "scheduled"; binding the header to the raw
             // status showed "SCHEDULED" over a stepper sitting on DROPPED.
-            bindStatusHeaderForStep(outcomeStepIndex, effStatus)
+            bindStatusHeaderForStep(newFlowCabIndex(outcomeStepIndex), effStatus)
         }
     }
 
@@ -1488,9 +1975,8 @@ class SiteVisitOverviewFragment : BottomSheetDialogFragment() {
             else -> bindStatusHeader(
                 when (stepIndex) {
                     8 -> "completed"
-                    7 -> "dropped"
-                    6 -> "picked_from_site"
-                    5 -> "on_counselling"
+                    // MMS-278: the return trip is Fleet only; the SV stays On Site.
+                    7, 6, 5 -> "on_site"
                     4 -> "on_site"
                     3 -> "picked_up"
                     2 -> "reached_cp"
@@ -1854,3 +2340,11 @@ class SiteVisitOverviewFragment : BottomSheetDialogFragment() {
         }
     }
 }
+
+// MMS-278 stepper: cab hides Consulting(5) / Picked from Site(6) / Dropped(7)
+// and lines 5-7; own vehicle hides Client Departure(1) / Consulting(3) and
+// lines 1 and 3. Lines are coloured by index.
+private val CAB_HIDDEN_NODES = setOf(5, 6, 7)
+private val CAB_HIDDEN_LINES = setOf(4, 5, 6)
+private val OWN_HIDDEN_NODES = setOf(1, 3)
+private val OWN_HIDDEN_LINES = setOf(0, 2)

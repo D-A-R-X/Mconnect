@@ -16,6 +16,9 @@
     <uses-permission android:name="android.permission.ACTIVITY_RECOGNITION" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+    <!-- MMS-278: SV session / CP meeting recording keeps running while the
+         screen is locked (MeetingAudioRecorderService). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
@@ -197,6 +200,11 @@
 
         <service
             android:name=".notifications.ModernDialerCallService"
+            android:exported="false" />
+
+        <service
+            android:name=".audio.MeetingAudioRecorderService"
+            android:foregroundServiceType="microphone"
             android:exported="false" />
 
         <receiver

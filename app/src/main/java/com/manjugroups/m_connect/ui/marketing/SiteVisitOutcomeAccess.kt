@@ -14,13 +14,22 @@ private val SITE_VISIT_OUTCOME_RECORDABLE_STATUSES = setOf(
 internal fun siteVisitHasRecordedOutcome(outcome: String?): Boolean =
     !outcome.isNullOrBlank()
 
-internal fun siteVisitOutcomeCanBeRecorded(status: String?, outcome: String?): Boolean {
+/**
+ * [qrScanned]: MMS-278 — the client's QR scan leaves the SV On Site (no
+ * separate counselling status), and the outcome is recorded from there.
+ */
+internal fun siteVisitOutcomeCanBeRecorded(
+    status: String?,
+    outcome: String?,
+    qrScanned: Boolean = false,
+): Boolean {
     if (siteVisitHasRecordedOutcome(outcome)) return false
     val normalizedStatus = status
         ?.trim()
         ?.lowercase(Locale.US)
         ?.replace('-', '_')
         .orEmpty()
+    if (qrScanned && normalizedStatus == "on_site") return true
     return normalizedStatus in SITE_VISIT_OUTCOME_RECORDABLE_STATUSES
 }
 

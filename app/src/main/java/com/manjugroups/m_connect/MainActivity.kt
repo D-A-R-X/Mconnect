@@ -201,6 +201,8 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
 
         session = SessionManager(this)
+        // MMS-278: upload a meeting recording the system cut off.
+        com.manjugroups.m_connect.audio.MeetingAudioRecorder.recoverInterrupted(applicationContext)
         if (!session.isLoggedIn) {
             // Existing/onboarded users go to Login; only a genuine first run
             // (onboarding never completed) sees the Welcome carousel.

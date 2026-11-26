@@ -561,6 +561,63 @@ interface GeoTrackApi {
         @Body body: SiteVisitIdRequest,
     ): GeoTrackResponse
 
+    // ── SV & CP update flow (MMS-278) ──────────────────────────────
+    /** Outcome questions saved before the Booking / Booking Follow Up sheet. */
+    @POST("api/marketing/siteVisits/outcomeAnswers")
+    suspend fun saveSiteVisitOutcomeAnswers(
+        @Header("Authorization") token: String,
+        @Body body: SiteVisitOutcomeAnswersRequest,
+    ): GeoTrackResponse
+
+    /** Site Incharge's "Start Counselling" after the QR scan (no status change). */
+    @POST("api/marketing/siteVisits/startCounselling")
+    suspend fun startSiteVisitCounselling(
+        @Header("Authorization") token: String,
+        @Body body: SiteVisitIdRequest,
+    ): GeoTrackResponse
+
+    /** AI CP-outcome suggestion from the CP meeting recording (MMS-278). */
+    @GET("api/marketing/clientPlaceVisits/aiSuggestion")
+    suspend fun getCpAiSuggestion(
+        @Header("Authorization") token: String,
+        @Query("id") id: String,
+    ): CpAiSuggestionResponse
+
+    /** AI outcome suggestion from the counselling transcript (MMS-278). */
+    @GET("api/marketing/siteVisits/aiSuggestion")
+    suspend fun getSiteVisitAiSuggestion(
+        @Header("Authorization") token: String,
+        @Query("id") id: String,
+    ): SvAiSuggestionResponse
+
+    /** Site Incharge's red "Stop Recording"; the outcome opens after it. */
+    @POST("api/marketing/siteVisits/stopCounselling")
+    suspend fun stopSiteVisitCounselling(
+        @Header("Authorization") token: String,
+        @Body body: SiteVisitIdRequest,
+    ): GeoTrackResponse
+
+    /** Site Incharge's counselling recording (Start Counselling → Stop Recording). */
+    @POST("api/marketing/siteVisits/sessionAudio")
+    suspend fun saveSiteVisitSessionAudio(
+        @Header("Authorization") token: String,
+        @Body body: SiteVisitSessionAudioRequest,
+    ): GeoTrackResponse
+
+    /** Site Incharge assigns the follow-up CP after Booking Follow Up. */
+    @POST("api/marketing/siteVisits/assignFollowUpCp")
+    suspend fun assignSiteVisitFollowUpCp(
+        @Header("Authorization") token: String,
+        @Body body: AssignFollowUpCpRequest,
+    ): AssignFollowUpCpResponse
+
+    /** Field staff's CP meeting recording (photo → audio → OTP). */
+    @POST("api/geotrack/visit/meeting-audio")
+    suspend fun saveCpMeetingAudio(
+        @Header("Authorization") token: String,
+        @Body body: CpMeetingAudioRequest,
+    ): GeoTrackResponse
+
     @POST("api/marketing/siteVisits/postpone")
     suspend fun postponeSiteVisit(
         @Header("Authorization") token: String,
@@ -1960,6 +2017,9 @@ data class ScannedSiteVisit(
     // The assigned BDO / Site Incharge / admin can open the outcome page while
     // counselling is already in progress (on_counselling).
     val canRecordOutcome: Boolean = false,
+    // MMS-278: set by the first QR scan (the SV is then On Site). A later scan
+    // opens the SV page straight away.
+    val qrScannedAt: Long? = null,
     val expectedAttendeeCount: Int? = null,
     // Nullable: Gson writes null (not the default) when the backend sends
     // "attendees": null, and iterating that null crashed the QR scan flow.
@@ -2058,6 +2118,88 @@ data class ConvertSiteVisitToBookingResponse(
 
 /** Single-id payload shared by every SV lifecycle transition route. */
 data class SiteVisitIdRequest(val id: String)
+
+/**
+ * MMS-278: AI outcome suggestion. `status`: disabled | waiting_for_audio |
+ * queued | submitted | completed | failed. Keys match SvOutcomeAnswers.kt;
+ * "unknown" when the talk did not cover it.
+ */
+data class SvAiSuggestionResponse(
+    val success: Boolean = false,
+    val enabled: Boolean = false,
+    val status: String? = null,
+    val error: String? = null,
+    val suggestion: SvAiSuggestion? = null,
+)
+
+/** MMS-278: CP meeting AI suggestion; `outcomeLabel` is ready to show. */
+data class CpAiSuggestionResponse(
+    val success: Boolean = false,
+    val enabled: Boolean = false,
+    val status: String? = null,
+    val error: String? = null,
+    val suggestion: CpAiSuggestion? = null,
+)
+
+data class CpAiSuggestion(
+    val suggestedOutcome: String? = null,
+    val outcomeLabel: String? = null,
+    val confidence: String? = null,
+    val summary: String? = null,
+)
+
+data class SvAiSuggestion(
+    val suggestedOutcome: String? = null,
+    val confidence: String? = null,
+    val summary: String? = null,
+    val incomeRange: String? = null,
+    val budgetPreferred: String? = null,
+    val repaymentMode: String? = null,
+    val propertyType: String? = null,
+    val bookingReasons: List<String>? = null,
+    val followUpReasons: List<String>? = null,
+)
+
+/** MMS-278: outcome questions (keys in SvOutcomeAnswers.kt). */
+data class SiteVisitOutcomeAnswersRequest(
+    val id: String,
+    /** converted_to_booking | follow_up */
+    val outcome: String,
+    val outcomeAnswers: Map<String, Any>,
+)
+
+data class SiteVisitSessionAudioRequest(
+    val id: String,
+    val storageId: String,
+    val durationMs: Long? = null,
+)
+
+data class AssignFollowUpCpRequest(
+    val id: String,
+    val assignedStaffId: String,
+    /** yyyy-MM-dd */
+    val scheduledDate: String,
+    /** HH:mm */
+    val scheduledTime: String? = null,
+    val notes: String? = null,
+    val visitAddress: String? = null,
+)
+
+data class AssignFollowUpCpResponse(
+    val success: Boolean = false,
+    val clientPlaceVisitId: String? = null,
+    val fieldVisitId: String? = null,
+    val error: String? = null,
+)
+
+data class CpMeetingAudioRequest(
+    /** The CP trip (fieldVisits) id or the CP visit id. */
+    val visitId: String,
+    val storageId: String,
+    val durationMs: Long? = null,
+    /** The arrival photo the app is still holding for the OTP call. */
+    val arrivalPhotoStorageId: String? = null,
+)
 
 // ── Enriched CP visit detail (mirrors web clientPlaceVisits.get) ──────────
 // Every field is optional because (a) older rows pre-date some columns and
@@ -2495,6 +2637,14 @@ data class ProposedSiteVisit(
     val travelDeskOnSiteAt: Long? = null,
     val travelDeskPickedFromSiteAt: Long? = null,
     val travelDeskEndedAt: Long? = null,
+    // MMS-278: QR scan (On Site, In Time), follow-up CP link, session audio.
+    val qrScannedAt: Long? = null,
+    val qrScannedByStaffId: String? = null,
+    val counsellingStartedAt: Long? = null,
+    val counsellingStoppedAt: Long? = null,
+    val followUpClientPlaceVisitId: String? = null,
+    val sessionAudioStorageId: String? = null,
+    val pickupAddress: String? = null,
 )
 
 data class MmsFleetDriverTripsResponse(

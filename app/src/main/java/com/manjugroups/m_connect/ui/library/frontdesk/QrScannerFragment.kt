@@ -499,13 +499,16 @@ class QrScannerFragment : Fragment() {
                     com.manjugroups.m_connect.ui.marketing.siteVisitOutcomeCanBeRecorded(
                         statusLc,
                         visit.outcome,
+                        qrScanned = visit.qrScannedAt != null,
                     )
                 // QR already scanned before (counselling started or later): skip
                 // the details sheet and open the SV page straight away for
                 // whoever may record / see its outcome.
-                val counsellingStarted = statusLc.replace('-', '_') in setOf(
-                    "on_counselling", "picked_from_site", "dropped", "completed",
-                )
+                // MMS-278: the first scan leaves the SV On Site with qrScannedAt.
+                val counsellingStarted = visit.qrScannedAt != null ||
+                    statusLc.replace('-', '_') in setOf(
+                        "on_counselling", "picked_from_site", "dropped", "completed",
+                    )
                 if (counsellingStarted && (visit.canRecordOutcome || scanAuthorized)) {
                     openSiteVisitOutcome(visit._id, visit.lead?.temperature)
                     return@launch
@@ -612,7 +615,9 @@ class QrScannerFragment : Fragment() {
             if (_binding == null) return@launch
             val response = outcome.getOrNull()
             if (response?.success == true) {
-                toastSafe("Counselling started")
+                // MMS-278: anyone may scan; the recording starts only when the
+                // Site Incharge taps Start Counselling on the SV page.
+                toastSafe("Client is On Site")
                 openSiteVisitOutcome(siteVisitId, leadTemperature)
             } else {
                 // Counselling did NOT start (route missing, not authorised, or an

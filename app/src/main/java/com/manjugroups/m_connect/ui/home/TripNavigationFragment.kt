@@ -368,6 +368,7 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
         pendingArrivalLng?.let { outState.putDouble(STATE_ARRIVAL_LNG, it) }
         pendingArrivalOtpPhoneMasked?.let { outState.putString(STATE_ARRIVAL_PHONE_MASKED, it) }
         pendingArrivalStorageId?.let { outState.putString(STATE_ARRIVAL_STORAGE_ID, it) }
+        meetingRecordedForVisit?.let { outState.putString(STATE_MEETING_RECORDED, it) }
         outState.putBoolean(STATE_ARRIVAL_IN_PROGRESS, arrivalInProgress)
         outState.putBoolean(STATE_CP_NO_PATH_CAPTURE, cpNoPathPhotoCapture)
         outState.putBoolean(STATE_GIFT_POST_OTP_CAPTURE, isGiftDistributionPostOtpPhotoCapture)
@@ -383,6 +384,7 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
         if (state.containsKey(STATE_ARRIVAL_LNG)) pendingArrivalLng = state.getDouble(STATE_ARRIVAL_LNG)
         state.getString(STATE_ARRIVAL_PHONE_MASKED)?.let { pendingArrivalOtpPhoneMasked = it }
         state.getString(STATE_ARRIVAL_STORAGE_ID)?.let { pendingArrivalStorageId = it }
+        state.getString(STATE_MEETING_RECORDED)?.let { meetingRecordedForVisit = it }
         arrivalInProgress = state.getBoolean(STATE_ARRIVAL_IN_PROGRESS, false)
         cpNoPathPhotoCapture = state.getBoolean(STATE_CP_NO_PATH_CAPTURE, false)
         isGiftDistributionPostOtpPhotoCapture = state.getBoolean(STATE_GIFT_POST_OTP_CAPTURE, false)
@@ -559,6 +561,14 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
         swipeArrived?.onConfirmed = { onArrivalSwipeConfirmed() }
         btnCompleteCpDetails?.setOnClickListener { onCompleteCpDetailsClicked() }
 
+        // MMS-278: meeting recorded (or skipped) → arrival photo → OTP.
+        setFragmentResultListener(MeetingAudioBottomSheet.RESULT_KEY) { _, _ ->
+            val id = visitId ?: return@setFragmentResultListener
+            val photoAlreadyTaken = !pendingArrivalStorageId.isNullOrBlank()
+            meetingRecordedForVisit = id
+            if (photoAlreadyTaken) askArrivalOtp(id) else startCpYesPath()
+        }
+
         // Listen for OTP verify result from the bottom sheet.
         setFragmentResultListener(ArrivalOtpBottomSheet.RESULT_KEY) { _, bundle ->
             if (bundle.getBoolean(ArrivalOtpBottomSheet.KEY_CANCELLED, false)) {
@@ -586,6 +596,22 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
                 cpClientMet
             }
             cpOutcome = outcome ?: cpOutcome
+            // MMS-278: an SV outcome saved here also ends this phone's session recording.
+            if (isPureSiteVisit && !outcome.isNullOrBlank()) {
+                arguments?.getString(ARG_VISIT_ID)?.takeIf { it.isNotBlank() }?.let { svId ->
+                    val app = requireContext().applicationContext
+                    com.manjugroups.m_connect.audio.MeetingAudioRecorder
+                        .stop(app, com.manjugroups.m_connect.audio.MeetingAudioRecorder.svKey(svId))
+                        ?.let { rec ->
+                            com.manjugroups.m_connect.audio.MeetingAudioUploadWorker.enqueue(
+                                app,
+                                com.manjugroups.m_connect.audio.MeetingAudioUploadWorker.KIND_SV,
+                                svId,
+                                rec,
+                            )
+                        }
+                }
+            }
             cpOutcomeNotes = bundle.getString(CompleteCpVisitBottomSheet.KEY_OUTCOME_NOTES)
             cpPostponeReasons = bundle.getStringArrayList(CompleteCpVisitBottomSheet.KEY_POSTPONE_REASONS)
             cpFollowUpDate = bundle.getString(CompleteCpVisitBottomSheet.KEY_FOLLOW_UP_DATE)
@@ -3271,6 +3297,54 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
             pendingArrivalStorageId = storageId
             discardUploadedArrivalPhoto(photoFile)
 
+            // MMS-278: the meeting is recorded before the photo. Only if that
+            // was skipped (e.g. the screen was rebuilt) ask for it here.
+            if (!isPureSiteVisit && isCpVisit() &&
+                MeetingAudioBottomSheet.cpTypeNeedsMeetingAudio(cpType) &&
+                meetingRecordedForVisit != id
+            ) {
+                swipeArrived?.lockAsBusy("Record the meeting")
+                MeetingAudioBottomSheet
+                    .newInstance(visitId = id, arrivalPhotoStorageId = storageId)
+                    .showOnce(parentFragmentManager, "cp_meeting_audio")
+                return@uploadProofPhotoWithRetry
+            }
+            askArrivalOtp(id)
+        }
+    }
+
+    private var cpAiPollJob: kotlinx.coroutines.Job? = null
+
+    /** Checks every 5 s for up to 2 min; shows "AI suggests …" once ready. */
+    private fun showCpAiSuggestionWhenReady() {
+        val id = cpVisitId?.takeIf { it.isNotBlank() } ?: return
+        if (!MeetingAudioBottomSheet.cpTypeNeedsMeetingAudio(cpType)) return
+        if (cpAiPollJob?.isActive == true) return
+        cpAiPollJob = viewLifecycleOwner.lifecycleScope.launch {
+            repeat(24) {
+                val response = runCatching { geoApi.getCpAiSuggestion(session.bearerToken, id) }.getOrNull()
+                if (!isAdded) return@launch
+                if (response?.success == true) {
+                    when (response.status) {
+                        "disabled", "failed" -> return@launch
+                        "completed" -> {
+                            val suggestion = response.suggestion ?: return@launch
+                            val confidence = suggestion.confidence?.let { " ($it confidence)" }.orEmpty()
+                            com.manjugroups.m_connect.ui.common.Floater.info(
+                                "✨ AI suggests: ${suggestion.outcomeLabel ?: suggestion.suggestedOutcome}$confidence. You decide the outcome.",
+                            )
+                            return@launch
+                        }
+                    }
+                }
+                kotlinx.coroutines.delay(5_000)
+            }
+        }
+    }
+
+    /** Arrival OTP step (after the photo, and the meeting audio for client-meeting CPs). */
+    private fun askArrivalOtp(id: String) {
+        run {
             val otpLat = pendingArrivalLat
             val otpLng = pendingArrivalLng
             if (otpLat == null || otpLng == null) {
@@ -3281,7 +3355,7 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
                     "Arrival location expired. Swipe again.",
                     Toast.LENGTH_LONG
                 ).show()
-                return@uploadProofPhotoWithRetry
+                return
             }
             swipeArrived?.lockAsBusy("Enter OTP to confirm")
             ArrivalOtpBottomSheet.newInstance(
@@ -3407,6 +3481,9 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
         if (isCpVisit && !cpVisitDecisionCaptured) {
             renderArrivalPhase(alreadyArrived = true)
             onCompleteCpDetailsClicked()
+            // MMS-278: the AI's view of the recorded meeting, shown as a notice
+            // while the staff fill the outcome. It never chooses for them.
+            showCpAiSuggestionWhenReady()
             return
         }
         finalizeCompleteVisit()
@@ -4518,8 +4595,24 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
         }
     }
 
+    /** Visit whose CP meeting was already recorded in this run (record → photo → OTP). */
+    private var meetingRecordedForVisit: String? = null
+
     private fun startCpYesPath() {
         cpNoPathPhotoCapture = false
+        // MMS-278: client-meeting CPs record the meeting first, then the
+        // arrival photo and the client's OTP (Yes → record → end → photo → OTP).
+        val id = visitId
+        if (id != null && !isPureSiteVisit &&
+            MeetingAudioBottomSheet.cpTypeNeedsMeetingAudio(cpType) &&
+            meetingRecordedForVisit != id
+        ) {
+            swipeArrived?.lockAsBusy("Record the meeting")
+            MeetingAudioBottomSheet
+                .newInstance(visitId = id, arrivalPhotoStorageId = null)
+                .showOnce(parentFragmentManager, "cp_meeting_audio")
+            return
+        }
         if (ContextCompat.checkSelfPermission(
                 requireContext(),
                 Manifest.permission.CAMERA
@@ -4933,6 +5026,7 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
         private const val STATE_ARRIVAL_LNG = "state_arrival_lng"
         private const val STATE_ARRIVAL_PHONE_MASKED = "state_arrival_phone_masked"
         private const val STATE_ARRIVAL_STORAGE_ID = "state_arrival_storage_id"
+        private const val STATE_MEETING_RECORDED = "state_meeting_recorded"
         private const val STATE_ARRIVAL_IN_PROGRESS = "state_arrival_in_progress"
         private const val STATE_CP_NO_PATH_CAPTURE = "state_cp_no_path_capture"
         private const val STATE_GIFT_POST_OTP_CAPTURE = "state_gift_post_otp_capture"
