@@ -1188,28 +1188,27 @@ class SiteVisitOverviewFragment : BottomSheetDialogFragment() {
             val label = when (outcome) {
                 "converted_to_booking" -> "Booking"
                 "not_interested" -> "Client Not Interested"
-                "postponed", "follow_up" -> "Booking Follow Up"
+                "postponed", "follow_up" -> "Not Booking"
                 "other" -> "Others"
                 else -> return@setFragmentResultListener
             }
 
+            val notBooking = outcome == "follow_up" || outcome == "postponed"
             visitId?.takeIf { it.isNotBlank() }?.let { id ->
                 finishSessionRecording(id)
-                // MMS-278: after Booking Follow Up the Site Incharge assigns a CP.
+                // MMS-278: after Not Booking the server creates the follow-up CP
+                // for the Site Incharge for tomorrow. "Assign CP" on the SV stays
+                // as the fallback when it could not be created.
                 svOutcome = outcome
-                if ((outcome == "follow_up" || outcome == "postponed") && canAssignFollowUpCp()) {
-                    AssignFollowUpCpBottomSheet
-                        .newInstance(id, svPickupAddress)
-                        .showOnce(parentFragmentManager, "AssignFollowUpCpBottomSheet")
-                }
             }
             updateStepper(8)
             bindStatusHeader("completed")
             visitId?.takeIf { it.isNotBlank() }?.let(::loadEnrichedDetail)
             Toast.makeText(
                 requireContext(),
-                "$label ✓ Outcome saved.",
-                Toast.LENGTH_SHORT,
+                if (notBooking) "$label ✓ Saved. A follow-up CP is created for the Site Incharge for tomorrow."
+                else "$label ✓ Outcome saved.",
+                if (notBooking) Toast.LENGTH_LONG else Toast.LENGTH_SHORT,
             ).show()
             dismissAllowingStateLoss()
         }
@@ -1229,9 +1228,9 @@ class SiteVisitOverviewFragment : BottomSheetDialogFragment() {
             toastSafe("Site visit id is missing")
             return
         }
-        // MMS-278: Booking and Booking Follow Up ask the outcome questions
-        // first; the existing sheet opens when they are saved.
-        if (outcome == SvOutcomeAnswers.OUTCOME_BOOKING || outcome == SvOutcomeAnswers.OUTCOME_FOLLOW_UP) {
+        // MMS-278: Booking asks the outcome questions first; the existing sheet
+        // opens when they are saved. Not Booking goes straight to its reasons.
+        if (outcome == SvOutcomeAnswers.OUTCOME_BOOKING) {
             SvOutcomeQuestionsBottomSheet
                 .newInstance(targetVisitId, outcome, aiSuggestion)
                 .showOnce(parentFragmentManager, "sv_outcome_questions_$outcome")
@@ -1527,9 +1526,11 @@ class SiteVisitOverviewFragment : BottomSheetDialogFragment() {
         label.visibility = View.VISIBLE
         label.text = when {
             status == "completed" && suggestion?.suggestedOutcome != null -> {
-                val outcome = if (suggestion.suggestedOutcome == SvOutcomeAnswers.OUTCOME_BOOKING) "Booking" else "Booking Follow Up"
+                val booking = suggestion.suggestedOutcome == SvOutcomeAnswers.OUTCOME_BOOKING
+                val outcome = if (booking) "Booking" else "Not Booking"
                 val confidence = suggestion.confidence?.let { " ($it confidence)" }.orEmpty()
-                "✨ AI suggests: $outcome$confidence. The answers are pre-filled; you can change them."
+                if (booking) "✨ AI suggests: $outcome$confidence. The answers are pre-filled; you can change them."
+                else "✨ AI suggests: $outcome$confidence. You decide the outcome."
             }
             status == "failed" -> "AI suggestion isn't available for this recording. Pick the outcome yourself."
             else -> "✨ AI is listening to the recording… you can pick the outcome yourself meanwhile."
@@ -1723,7 +1724,7 @@ class SiteVisitOverviewFragment : BottomSheetDialogFragment() {
         when (value?.trim()?.lowercase(Locale.US)) {
             "converted_to_booking", "converted", "booked" -> "Booking" to Color.parseColor("#067647")
             "not_interested" -> "Client Not Interested" to Color.parseColor("#B42318")
-            "follow_up", "followup", "postponed" -> "Booking Follow Up" to Color.parseColor("#B54708")
+            "follow_up", "followup", "postponed" -> "Not Booking" to Color.parseColor("#B54708")
             "cancelled", "canceled" -> "Site Visit Cancelled" to Color.parseColor("#475467")
             "no_show" -> "Client No-show" to Color.parseColor("#475467")
             "other" -> "Other" to Color.parseColor("#344054")

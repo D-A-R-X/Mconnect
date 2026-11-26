@@ -1044,7 +1044,7 @@ class CompleteCpVisitBottomSheet : BottomSheetDialogFragment() {
         list.add(opt("POSTPONE",
             when {
                 isSvCumCp -> "Follow-up"
-                isSiteVisitMode -> "Booking Follow Up"
+                isSiteVisitMode -> "Not Booking"
                 svStyle -> "Follow-up"
                 else -> "Follow-up"
             },
@@ -1289,7 +1289,7 @@ class CompleteCpVisitBottomSheet : BottomSheetDialogFragment() {
         // already a site visit — fade + disable it.
         tabSiteVisit.cell?.isClickable = false
         tabSiteVisit.cell?.alpha = 0.35f
-        tabPostpone.label?.text = "Booking Follow Up"
+        tabPostpone.label?.text = "Not Booking"
         view?.findViewById<TextView>(R.id.tvPostDateLabel)?.text = "Follow-up date"
         view?.findViewById<TextView>(R.id.tvPostDateHelp)?.text =
             "When should the client be followed up."
@@ -1308,7 +1308,7 @@ class CompleteCpVisitBottomSheet : BottomSheetDialogFragment() {
             view?.findViewById<View>(R.id.outcomeTopTabs)?.visibility = View.GONE
             view?.findViewById<TextView>(R.id.tvOutcomeTitle)?.text = when (lockedOutcome) {
                 Outcome.BOOKING -> "Converted as Booking"
-                Outcome.POSTPONE -> if (isSiteVisitMode) "Booking Follow Up" else "Follow-up"
+                Outcome.POSTPONE -> if (isSiteVisitMode) "Not Booking" else "Follow-up"
                 Outcome.NOT_INTERESTED -> "Client Not Interested"
                 Outcome.SITE_VISIT -> "Site Visit"
             }
@@ -2763,7 +2763,7 @@ class CompleteCpVisitBottomSheet : BottomSheetDialogFragment() {
             Outcome.BOOKING -> "Booking" to "Converted to booking"
             Outcome.SITE_VISIT -> "Site Visit" to "Site visit details"
             Outcome.POSTPONE ->
-                if (isSiteVisitMode) "Booking Follow Up" to "Follow-up date and the reasons"
+                if (isSiteVisitMode) "Not Booking" to "Follow-up date and the reasons"
                 else "Follow-up" to "Follow-up details"
             Outcome.NOT_INTERESTED -> "Not Interested" to "Client not interested"
         }

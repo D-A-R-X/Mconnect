@@ -63,7 +63,7 @@ class SvOutcomeQuestionsBottomSheet : BottomSheetDialogFragment() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(16), dp(20), dp(24))
         }
-        root.addView(title(if (outcome == SvOutcomeAnswers.OUTCOME_BOOKING) "Booking" else "Booking Follow Up"))
+        root.addView(title(if (outcome == SvOutcomeAnswers.OUTCOME_BOOKING) "Booking" else "Not Booking"))
         val prefilled = requireArguments().getBoolean(ARG_AI_PREFILLED, false)
         root.addView(
             hint(
