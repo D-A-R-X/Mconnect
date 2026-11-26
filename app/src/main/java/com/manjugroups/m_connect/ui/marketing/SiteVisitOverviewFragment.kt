@@ -2311,23 +2311,9 @@ class SiteVisitOverviewFragment : BottomSheetDialogFragment() {
     private fun updateCancelVisibility(status: String?) {
         val normalized = status?.trim()?.lowercase(Locale.US)?.replace('-', '_')?.replace(' ', '_').orEmpty()
         cancelBlockedOnSite = normalized in SITE_VISIT_ON_SITE_OR_LATER
-        btnCancelSiteVisit?.alpha = if (cancelBlockedOnSite) 0.45f else 1f
-        val terminal = status?.trim()?.lowercase(Locale.US).orEmpty() in setOf(
-            "completed",
-            "complete",
-            "done",
-            "closed",
-            "cancelled",
-            "canceled",
-            "no_show",
-            "postponed",
-        )
-        btnCancelSiteVisit?.visibility =
-            if (session.hasPermission("marketing.siteVisits.cancel") && !terminal) {
-                View.VISIBLE
-            } else {
-                View.GONE
-            }
+        // MMS-279: the SV outcome is only Booking or Not Booking, so the app no
+        // longer offers Cancel visit (the web keeps it for permitted staff).
+        btnCancelSiteVisit?.visibility = View.GONE
     }
 
     private fun formatDateOnly(scheduledDate: String): String {
