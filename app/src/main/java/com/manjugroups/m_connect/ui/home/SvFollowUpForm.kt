@@ -21,7 +21,12 @@ import kotlinx.coroutines.CoroutineScope
  * apply; each ticked reason shows its required fields. Rules live in
  * [SvFollowUpRules] (same as the server).
  */
-class SvFollowUpForm(private val root: View, private val scope: CoroutineScope) {
+class SvFollowUpForm(
+    private val root: View,
+    private val scope: CoroutineScope,
+    /** Opens voice typing for a remarks box ("misguided_visit" / "hospitality_service"). */
+    private val onSpeak: ((reasonKey: String) -> Unit)? = null,
+) {
 
     private data class Place(
         val label: String,
@@ -54,6 +59,7 @@ class SvFollowUpForm(private val root: View, private val scope: CoroutineScope) 
     private val tvPlotBudget: TextView? = root.findViewById(R.id.tvFuPlotBudget)
     private val etMisguided: EditText? = root.findViewById(R.id.etFuMisguided)
     private val etHospitality: EditText? = root.findViewById(R.id.etFuHospitality)
+    private val etLocationReason: EditText? = root.findViewById(R.id.etFuLocationReason)
 
     private val facingButtons: Map<String, RadioButton?> = mapOf(
         "east" to root.findViewById(R.id.rbFuEast),
@@ -98,6 +104,29 @@ class SvFollowUpForm(private val root: View, private val scope: CoroutineScope) 
         }
         watchRemarks(etMisguided, root.findViewById(R.id.tvFuMisguidedCount))
         watchRemarks(etHospitality, root.findViewById(R.id.tvFuHospitalityCount))
+        listOf(
+            R.id.btnFuMisguidedSpeak to "misguided_visit",
+            R.id.btnFuHospitalitySpeak to "hospitality_service",
+        ).forEach { (id, key) ->
+            root.findViewById<View>(id)?.apply {
+                visibility = if (onSpeak != null) View.VISIBLE else View.GONE
+                setOnClickListener { onSpeak?.invoke(key) }
+            }
+        }
+    }
+
+    /** Adds spoken text to the remarks box of [reasonKey] (after what is typed). */
+    fun appendSpokenText(reasonKey: String, spoken: String) {
+        val edit = when (reasonKey) {
+            "misguided_visit" -> etMisguided
+            "hospitality_service" -> etHospitality
+            else -> null
+        } ?: return
+        val text = spoken.trim()
+        if (text.isEmpty()) return
+        val current = edit.text?.toString()?.trimEnd().orEmpty()
+        edit.setText(if (current.isEmpty()) text else "$current $text")
+        edit.setSelection(edit.text?.length ?: 0)
     }
 
     fun setVisible(visible: Boolean) {
@@ -113,6 +142,7 @@ class SvFollowUpForm(private val root: View, private val scope: CoroutineScope) 
         locationLat = place?.lat,
         locationLng = place?.lng,
         locationPlaceId = place?.placeId,
+        locationReason = etLocationReason?.text?.toString().orEmpty(),
         distanceKm = etDistance?.text?.toString().orEmpty(),
         preferredBudget = preferredBudget,
         handCashAmount = etHandCash?.text?.toString().orEmpty(),

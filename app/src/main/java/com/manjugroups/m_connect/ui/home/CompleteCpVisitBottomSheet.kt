@@ -213,6 +213,40 @@ class CompleteCpVisitBottomSheet : BottomSheetDialogFragment() {
         registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
             if (uri != null) uploadClientImage(uri)
         }
+
+    /** MMS-279: Not Booking remarks box waiting for voice typing (reason key). */
+    private var speechTargetReason: String? = null
+
+    /** The phone's voice typing (Google): the spoken text fills the remarks box. */
+    private val speechToText =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            val target = speechTargetReason
+            speechTargetReason = null
+            if (result.resultCode != android.app.Activity.RESULT_OK || target == null) return@registerForActivityResult
+            val spoken = result.data
+                ?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)
+                ?.firstOrNull()
+                ?.trim()
+            if (!spoken.isNullOrEmpty()) svFollowUpForm?.appendSpokenText(target, spoken)
+        }
+
+    private fun startVoiceTyping(reasonKey: String) {
+        val intent = android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(
+                android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM,
+            )
+            putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, "en-IN")
+            putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, "Speak the remarks")
+        }
+        speechTargetReason = reasonKey
+        try {
+            speechToText.launch(intent)
+        } catch (e: android.content.ActivityNotFoundException) {
+            speechTargetReason = null
+            toastSafe("Voice typing isn't available on this phone. Please type the remarks.", Toast.LENGTH_LONG)
+        }
+    }
     private enum class BookingDocumentKind {
         ADVANCE_PROOF, AADHAAR, AADHAAR_BACK, PAN, CEF_FRONT, CEF_BACK
     }
@@ -1009,12 +1043,13 @@ class CompleteCpVisitBottomSheet : BottomSheetDialogFragment() {
         val opt = com.manjugroups.m_connect.ui.common.OutcomeSelectionDialog::Option
         val list = mutableListOf<com.manjugroups.m_connect.ui.common.OutcomeSelectionDialog.Option>()
         if (lockedFromProposedSv || svFixedHint) {
+            // MMS-279: four outcomes for an SV-fixed CP. Site Visit keeps the
+            // fixed date (confirm) or takes a new one (reschedule) in the same
+            // form; Not Interested also covers a cancelled visit; no Follow-up.
             list.add(opt("BOOKING", "Converted as Booking", R.drawable.ic_outcome_booking))
-            list.add(opt("SITE_VISIT", "Site Visit", R.drawable.ic_outcome_site_visit))
-            list.add(opt("POSTPONE", "Follow-up", R.drawable.ic_outcome_postpone))
-            list.add(opt("NOT_INTERESTED", "Client Not Interested", R.drawable.ic_outcome_not_interested))
-            list.add(opt("REJECT", "Reject SV", R.drawable.ic_outcome_not_interested))
-            list.add(opt("CANCEL", "Cancel SV", R.drawable.ic_outcome_close))
+            list.add(opt("SITE_VISIT", "Site Visit Confirmed / Rescheduled", R.drawable.ic_outcome_site_visit))
+            list.add(opt("NOT_INTERESTED", "Client Not Interested / Cancelled", R.drawable.ic_outcome_not_interested))
+            list.add(opt("REJECT", "Rejected", R.drawable.ic_outcome_not_interested))
             return list
         }
         // An SV-cum-CP completion IS a site visit, so it uses the SV-style
@@ -1025,7 +1060,7 @@ class CompleteCpVisitBottomSheet : BottomSheetDialogFragment() {
         // capture is a separate required Yes/No question after the selected
         // outcome form is complete, so it never replaces the real outcome.
         if (isNewClientCpType(cpType)) {
-            list.add(opt("BOOKING", "Booking", R.drawable.ic_outcome_booking))
+            list.add(opt("BOOKING", "Converted as Booking", R.drawable.ic_outcome_booking))
             list.add(opt("SITE_VISIT", "Site Visit", R.drawable.ic_outcome_site_visit))
             list.add(opt("POSTPONE", "Follow-up", R.drawable.ic_outcome_postpone))
             list.add(opt("NOT_INTERESTED", "Client Not Interested", R.drawable.ic_outcome_not_interested))
@@ -1667,7 +1702,7 @@ class CompleteCpVisitBottomSheet : BottomSheetDialogFragment() {
         bodyPostpone = view.findViewById(R.id.bodyPostpone)
         tvPostNextDate = view.findViewById(R.id.tvPostNextDate)
         etPostNotes = view.findViewById(R.id.etPostNotes)
-        svFollowUpForm = SvFollowUpForm(view, viewLifecycleOwner.lifecycleScope)
+        svFollowUpForm = SvFollowUpForm(view, viewLifecycleOwner.lifecycleScope, onSpeak = ::startVoiceTyping)
         // Next-visit date can't be in the past — a postpone always moves
         // the visit forward.
         view.findViewById<View>(R.id.rowPostNextDate)?.setOnClickListener {
