@@ -14,6 +14,8 @@ import android.graphics.Color
 import android.location.Location
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.MediaStore
 import android.view.LayoutInflater
 import android.view.View
@@ -50,6 +52,8 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.textfield.TextInputEditText
 import com.manjugroups.m_connect.MainActivity
 import com.manjugroups.m_connect.R
+import com.manjugroups.m_connect.audio.MeetingAudioRecorder
+import com.manjugroups.m_connect.audio.MeetingAudioUploadWorker
 import com.manjugroups.m_connect.auth.SessionManager
 import com.manjugroups.m_connect.geotrack.AttendanceTrackingGate
 import com.manjugroups.m_connect.geotrack.GeoTrackBootstrapSync
@@ -258,6 +262,8 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
     private var btnBack: View? = null
     private var btnOpenMaps: LinearLayout? = null
     private var swipeArrived: SwipeToConfirmButton? = null
+    /** "● Recording 00:00:05" above Complete Trip while the CP meeting records. */
+    private var tvMeetingRecording: TextView? = null
     private var btnCompleteCpDetails: Button? = null
     private var loadingOverlay: FrameLayout? = null
 
@@ -303,7 +309,7 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
             cpNoPathPhotoCapture = false
             isGiftDistributionPostOtpPhotoCapture = false
             pendingGiftOtherRemarks = null
-            swipeArrived?.reset(newLabel = "Swipe to Complete Trip")
+            swipeArrived?.reset(newLabel = arrivalSwipeLabel)
             toastSafe("Photo capture cancelled")
             return@registerForActivityResult
         }
@@ -341,7 +347,7 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
             cpNoPathPhotoCapture = false
             isGiftDistributionPostOtpPhotoCapture = false
             pendingGiftOtherRemarks = null
-            swipeArrived?.reset(newLabel = "Swipe to Complete Trip")
+            swipeArrived?.reset(newLabel = arrivalSwipeLabel)
             Toast.makeText(
                 requireContext(),
                 "Camera permission required to mark arrival",
@@ -415,6 +421,7 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
         btnBack = view.findViewById(R.id.btnTripBack)
         btnOpenMaps = view.findViewById(R.id.btnOpenInMaps)
         swipeArrived = view.findViewById(R.id.swipeArrived)
+        tvMeetingRecording = view.findViewById(R.id.tvMeetingRecording)
         btnCompleteCpDetails = view.findViewById(R.id.btnCompleteCpDetails)
         loadingOverlay = view.findViewById(R.id.tripLoadingOverlay)
         mapView = view.findViewById(R.id.mapViewTrip)
@@ -575,7 +582,7 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
                 // Sheet closed without verifying: release the arrival guard
                 // so the next swipe runs the flow again.
                 arrivalInProgress = false
-                swipeArrived?.reset(newLabel = "Swipe to Complete Trip")
+                swipeArrived?.reset(newLabel = arrivalSwipeLabel)
                 return@setFragmentResultListener
             }
             val otp = bundle.getString(ArrivalOtpBottomSheet.KEY_OTP).orEmpty()
@@ -641,7 +648,7 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
         setFragmentResultListener(CpClientSeenBottomSheet.RESULT_KEY) { _, bundle ->
             if (bundle.getBoolean(CpClientSeenBottomSheet.KEY_CANCELLED, false)) {
                 arrivalInProgress = false
-                swipeArrived?.reset(newLabel = "Swipe to Complete Trip")
+                swipeArrived?.reset(newLabel = arrivalSwipeLabel)
                 return@setFragmentResultListener
             }
             val clientSeen = bundle.getBoolean(CpClientSeenBottomSheet.KEY_CLIENT_SEEN)
@@ -1648,6 +1655,8 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
     }
 
     override fun onDestroyView() {
+        meetingTicker.removeCallbacks(meetingTickerRunnable)
+        tvMeetingRecording = null
         staffTracksJob?.cancel()
         staffTracksJob = null
         staffTracksSkeleton?.cancel()
@@ -2882,12 +2891,12 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
     private fun onArrivalSwipeConfirmed() {
         if (visitId == null) {
             toastSafe("No active visit")
-            swipeArrived?.reset(newLabel = "Swipe to Complete Trip")
+            swipeArrived?.reset(newLabel = arrivalSwipeLabel)
             return
         }
         if (!visitStarted) {
             toastSafe("Trip is still starting")
-            swipeArrived?.reset(newLabel = "Swipe to Complete Trip")
+            swipeArrived?.reset(newLabel = arrivalSwipeLabel)
             return
         }
         if (arrivalInProgress) return
@@ -2904,7 +2913,7 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
                 "outcome_owner" -> checkReachingAndAskClientSeen()
                 "reviewer" -> {
                     arrivalInProgress = false
-                    swipeArrived?.reset(newLabel = "Swipe to Complete Trip")
+                    swipeArrived?.reset(newLabel = arrivalSwipeLabel)
                     Toast.makeText(
                         requireContext(),
                         jointWaitingMessage(workflow),
@@ -2913,7 +2922,7 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
                 }
                 else -> {
                     arrivalInProgress = false
-                    swipeArrived?.reset(newLabel = "Swipe to Complete Trip")
+                    swipeArrived?.reset(newLabel = arrivalSwipeLabel)
                     Toast.makeText(
                         requireContext(),
                         "Joint CP role assignment is unavailable. Refresh the visit.",
@@ -3029,7 +3038,7 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
             val dest = destination
             if (freshLocation == null || dest == null) {
                 arrivalInProgress = false
-                swipeArrived?.reset(newLabel = "Swipe to Complete Trip")
+                swipeArrived?.reset(newLabel = arrivalSwipeLabel)
                 Toast.makeText(
                     requireContext(),
                     "Couldn't get a fresh GPS fix. Stand in the open and swipe again.",
@@ -3053,7 +3062,7 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
                 // outcome button mid-arrival; a cancelled or failed OTP then
                 // left no way back to the swipe.
                 applyStatusPill("Reaching")
-                swipeArrived?.reset(newLabel = "Swipe to Complete Trip")
+                swipeArrived?.reset(newLabel = arrivalSwipeLabel)
                 CpClientSeenBottomSheet().showOnce(parentFragmentManager, "cp_client_seen")
             }
 
@@ -3065,7 +3074,7 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
             // normal photo + OTP flow.
             val distance = haversineMeters(currentLocation!!, dest)
             if (distance > GEOFENCE_APPROVAL_RADIUS_METERS) {
-                swipeArrived?.reset(newLabel = "Swipe to Complete Trip")
+                swipeArrived?.reset(newLabel = arrivalSwipeLabel)
                 val sheet = OutOfGeofenceWarningBottomSheet.newInstance(formatDistance(distance))
                 sheet.onCancel = { arrivalInProgress = false }
                 sheet.onComplete = onComplete@ { reason ->
@@ -3093,7 +3102,7 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
                             proceed()
                         } catch (error: Exception) {
                             arrivalInProgress = false
-                            swipeArrived?.reset(newLabel = "Swipe to Complete Trip")
+                            swipeArrived?.reset(newLabel = arrivalSwipeLabel)
                             Toast.makeText(
                                 requireContext(),
                                 httpErrorMessage(error) ?: error.message ?: "Could not save the completion reason",
@@ -3112,7 +3121,7 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
     private fun requestArrivalOtpThenOpenCamera() {
         val id = visitId ?: run {
             arrivalInProgress = false
-            swipeArrived?.reset(newLabel = "Swipe to Complete Trip")
+            swipeArrived?.reset(newLabel = arrivalSwipeLabel)
             return
         }
         swipeArrived?.lockAsBusy("Checking location…")
@@ -3125,7 +3134,7 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
             val effLng = freshLocation?.longitude
             if (effLat == null || effLng == null) {
                 arrivalInProgress = false
-                swipeArrived?.reset(newLabel = "Swipe to Complete Trip")
+                swipeArrived?.reset(newLabel = arrivalSwipeLabel)
                 Toast.makeText(
                     requireContext(),
                     "Could not read your GPS. Try again in open sky.",
@@ -3173,7 +3182,7 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
                             errMsg.contains("too many otp")
                     if (!otpLimitReached) {
                         arrivalInProgress = false
-                        swipeArrived?.reset(newLabel = "Swipe to Complete Trip")
+                        swipeArrived?.reset(newLabel = arrivalSwipeLabel)
                         Toast.makeText(
                             requireContext(),
                             arrivalBlockedMessage(resp),
@@ -3201,7 +3210,7 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
                     return@launch
                 }
                 arrivalInProgress = false
-                swipeArrived?.reset(newLabel = "Swipe to Complete Trip")
+                swipeArrived?.reset(newLabel = arrivalSwipeLabel)
                 context?.let { ctx ->
                     Toast.makeText(
                         ctx,
@@ -3252,7 +3261,7 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
         val photoFile = createArrivalPhotoFile()
         if (photoFile == null) {
             arrivalInProgress = false
-            swipeArrived?.reset(newLabel = "Swipe to Complete Trip")
+            swipeArrived?.reset(newLabel = arrivalSwipeLabel)
             toastSafe("Unable to create photo file")
             return
         }
@@ -3276,7 +3285,7 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
             arrivalCameraLauncher.launch(intent)
         } catch (_: ActivityNotFoundException) {
             arrivalInProgress = false
-            swipeArrived?.reset(newLabel = "Swipe to Complete Trip")
+            swipeArrived?.reset(newLabel = arrivalSwipeLabel)
             toastSafe("No camera app available")
         }
     }
@@ -3284,14 +3293,14 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
     private fun uploadArrivalPhotoThenAskOtp(photoFile: File) {
         val id = visitId ?: run {
             arrivalInProgress = false
-            swipeArrived?.reset(newLabel = "Swipe to Complete Trip")
+            swipeArrived?.reset(newLabel = arrivalSwipeLabel)
             return
         }
         uploadProofPhotoWithRetry(
             photoFile = photoFile,
             onGiveUp = {
                 arrivalInProgress = false
-                swipeArrived?.reset(newLabel = "Swipe to Complete Trip")
+                swipeArrived?.reset(newLabel = arrivalSwipeLabel)
             },
         ) { storageId ->
             pendingArrivalStorageId = storageId
@@ -3349,7 +3358,7 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
             val otpLng = pendingArrivalLng
             if (otpLat == null || otpLng == null) {
                 arrivalInProgress = false
-                swipeArrived?.reset(newLabel = "Swipe to Complete Trip")
+                swipeArrived?.reset(newLabel = arrivalSwipeLabel)
                 Toast.makeText(
                     requireContext(),
                     "Arrival location expired. Swipe again.",
@@ -3503,7 +3512,7 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
             isOpeningOutcomeSheet = false
             val submitted = bundle.getBoolean(OldClientRemarksBottomSheet.KEY_SUBMITTED, false)
             if (!submitted) {
-                swipeArrived?.reset(newLabel = "Swipe to Complete Trip")
+                swipeArrived?.reset(newLabel = arrivalSwipeLabel)
                 Toast.makeText(
                     requireContext(),
                     "Add remarks to close this old-client visit.",
@@ -3581,7 +3590,7 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
             isOpeningOutcomeSheet = false
             val submitted = bundle.getBoolean(OutcomeRemarksBottomSheet.KEY_SUBMITTED, false)
             if (!submitted) {
-                swipeArrived?.reset(newLabel = "Swipe to Complete Trip")
+                swipeArrived?.reset(newLabel = arrivalSwipeLabel)
                 return@setFragmentResultListener
             }
             val remarks = bundle.getString(OutcomeRemarksBottomSheet.KEY_REMARKS).orEmpty().trim()
@@ -3619,7 +3628,7 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
                     ),
                 )
                 if (!metResp.success) {
-                    swipeArrived?.reset(newLabel = "Swipe to Complete Trip")
+                    swipeArrived?.reset(newLabel = arrivalSwipeLabel)
                     Toast.makeText(
                         requireContext(),
                         metResp.error ?: "Failed to mark client met",
@@ -3636,7 +3645,7 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
                     ),
                 )
                 if (!outcomeResp.success) {
-                    swipeArrived?.reset(newLabel = "Swipe to Complete Trip")
+                    swipeArrived?.reset(newLabel = arrivalSwipeLabel)
                     Toast.makeText(
                         requireContext(),
                         outcomeResp.error ?: "Failed to close visit",
@@ -3651,7 +3660,7 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
                 cpVisitDecisionCaptured = true
                 finalizeCompleteVisit()
             } catch (e: Exception) {
-                swipeArrived?.reset(newLabel = "Swipe to Complete Trip")
+                swipeArrived?.reset(newLabel = arrivalSwipeLabel)
                 Toast.makeText(
                     requireContext(),
                     httpErrorMessage(e) ?: e.message ?: "Network error",
@@ -3677,7 +3686,7 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
                     ),
                 )
                 if (!metResp.success) {
-                    swipeArrived?.reset(newLabel = "Swipe to Complete Trip")
+                    swipeArrived?.reset(newLabel = arrivalSwipeLabel)
                     Toast.makeText(
                         requireContext(),
                         metResp.error ?: "Failed to mark client met",
@@ -3693,7 +3702,7 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
                     ),
                 )
                 if (!outcomeResp.success) {
-                    swipeArrived?.reset(newLabel = "Swipe to Complete Trip")
+                    swipeArrived?.reset(newLabel = arrivalSwipeLabel)
                     Toast.makeText(
                         requireContext(),
                         outcomeResp.error ?: "Failed to set outcome",
@@ -3708,7 +3717,7 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
                 cpVisitDecisionCaptured = true
                 finalizeCompleteVisit()
             } catch (e: Exception) {
-                swipeArrived?.reset(newLabel = "Swipe to Complete Trip")
+                swipeArrived?.reset(newLabel = arrivalSwipeLabel)
                 Toast.makeText(
                     requireContext(),
                     httpErrorMessage(e) ?: e.message ?: "Network error",
@@ -3730,7 +3739,7 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
         }
         val mobile = clientMobile?.filter { it.isDigit() }?.takeLast(10).orEmpty()
         if (mobile.length != 10) {
-            swipeArrived?.reset(newLabel = "Swipe to Complete Trip")
+            swipeArrived?.reset(newLabel = arrivalSwipeLabel)
             Toast.makeText(
                 requireContext(),
                 "Client mobile is missing — re-open this visit from the CP list.",
@@ -3743,7 +3752,7 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
             try {
                 val resp = geoApi.getPostSaleCasesByMobile(session.bearerToken, mobile)
                 if (!resp.success) {
-                    swipeArrived?.reset(newLabel = "Swipe to Complete Trip")
+                    swipeArrived?.reset(newLabel = arrivalSwipeLabel)
                     Toast.makeText(
                         requireContext(),
                         resp.error ?: "Failed to load bookings",
@@ -3787,7 +3796,7 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
                         false,
                     )
                     if (!submitted) {
-                        swipeArrived?.reset(newLabel = "Swipe to Complete Trip")
+                        swipeArrived?.reset(newLabel = arrivalSwipeLabel)
                         Toast.makeText(
                             requireContext(),
                             "Add the collection details to close this visit.",
@@ -3804,7 +3813,7 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
                 CollectionPaymentEntryBottomSheet.newInstance(resp.cases)
                     .showOnce(parentFragmentManager, "collection_payment_entry")
             } catch (e: Exception) {
-                swipeArrived?.reset(newLabel = "Swipe to Complete Trip")
+                swipeArrived?.reset(newLabel = arrivalSwipeLabel)
                 Toast.makeText(
                     requireContext(),
                     httpErrorMessage(e) ?: e.message ?: "Network error",
@@ -3835,7 +3844,7 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
             }
             .setOnCancelListener {
                 isOpeningOutcomeSheet = false
-                swipeArrived?.reset(newLabel = "Swipe to Complete Trip")
+                swipeArrived?.reset(newLabel = arrivalSwipeLabel)
             }
             .show()
     }
@@ -3881,7 +3890,7 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
             .setPositiveButton("Close visit", null)
             .setOnCancelListener {
                 isOpeningOutcomeSheet = false
-                swipeArrived?.reset(newLabel = "Swipe to Complete Trip")
+                swipeArrived?.reset(newLabel = arrivalSwipeLabel)
             }
             .create()
         dialog.setOnShowListener {
@@ -3926,7 +3935,7 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
                     ),
                 )
                 if (!metResp.success) {
-                    swipeArrived?.reset(newLabel = "Swipe to Complete Trip")
+                    swipeArrived?.reset(newLabel = arrivalSwipeLabel)
                     Toast.makeText(
                         requireContext(),
                         metResp.error ?: "Failed to mark client met",
@@ -3942,7 +3951,7 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
                     ),
                 )
                 if (!outcomeResp.success) {
-                    swipeArrived?.reset(newLabel = "Swipe to Complete Trip")
+                    swipeArrived?.reset(newLabel = arrivalSwipeLabel)
                     Toast.makeText(
                         requireContext(),
                         outcomeResp.error ?: "Failed to close visit",
@@ -3957,7 +3966,7 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
                 cpVisitDecisionCaptured = true
                 finalizeCompleteVisit()
             } catch (e: Exception) {
-                swipeArrived?.reset(newLabel = "Swipe to Complete Trip")
+                swipeArrived?.reset(newLabel = arrivalSwipeLabel)
                 Toast.makeText(
                     requireContext(),
                     httpErrorMessage(e) ?: e.message ?: "Network error",
@@ -3992,7 +4001,7 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
             ?.takeIf { it.isNotBlank() }
 
         if (caseId.isBlank() || amount <= 0 || mode.isBlank()) {
-            swipeArrived?.reset(newLabel = "Swipe to Complete Trip")
+            swipeArrived?.reset(newLabel = arrivalSwipeLabel)
             toastSafe("Collection details incomplete")
             return
         }
@@ -4017,7 +4026,7 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
                     ),
                 )
                 if (!submitResp.success) {
-                    swipeArrived?.reset(newLabel = "Swipe to Complete Trip")
+                    swipeArrived?.reset(newLabel = arrivalSwipeLabel)
                     Toast.makeText(
                         requireContext(),
                         submitResp.error ?: "Failed to submit collection",
@@ -4034,7 +4043,7 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
                     ),
                 )
                 if (!metResp.success) {
-                    swipeArrived?.reset(newLabel = "Swipe to Complete Trip")
+                    swipeArrived?.reset(newLabel = arrivalSwipeLabel)
                     Toast.makeText(
                         requireContext(),
                         metResp.error ?: "Failed to mark client met",
@@ -4062,7 +4071,7 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
                     ),
                 )
                 if (!outcomeResp.success) {
-                    swipeArrived?.reset(newLabel = "Swipe to Complete Trip")
+                    swipeArrived?.reset(newLabel = arrivalSwipeLabel)
                     Toast.makeText(
                         requireContext(),
                         outcomeResp.error ?: "Failed to set outcome",
@@ -4082,7 +4091,7 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
                 ).show()
                 finalizeCompleteVisit()
             } catch (e: Exception) {
-                swipeArrived?.reset(newLabel = "Swipe to Complete Trip")
+                swipeArrived?.reset(newLabel = arrivalSwipeLabel)
                 Toast.makeText(
                     requireContext(),
                     httpErrorMessage(e) ?: e.message ?: "Network error",
@@ -4117,7 +4126,7 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
                     ),
                 )
                 if (!metResp.success) {
-                    swipeArrived?.reset(newLabel = "Swipe to Complete Trip")
+                    swipeArrived?.reset(newLabel = arrivalSwipeLabel)
                     Toast.makeText(
                         requireContext(),
                         metResp.error ?: "Failed to mark client met",
@@ -4136,7 +4145,7 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
                     ),
                 )
                 if (!outcomeResp.success) {
-                    swipeArrived?.reset(newLabel = "Swipe to Complete Trip")
+                    swipeArrived?.reset(newLabel = arrivalSwipeLabel)
                     Toast.makeText(
                         requireContext(),
                         outcomeResp.error ?: "Failed to close visit",
@@ -4158,7 +4167,7 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
                 ).show()
                 finalizeCompleteVisit()
             } catch (e: Exception) {
-                swipeArrived?.reset(newLabel = "Swipe to Complete Trip")
+                swipeArrived?.reset(newLabel = arrivalSwipeLabel)
                 Toast.makeText(
                     requireContext(),
                     httpErrorMessage(e) ?: e.message ?: "Network error",
@@ -4242,7 +4251,7 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
                 onGiveUp = {
                     isGiftDistributionPostOtpPhotoCapture = false
                     pendingGiftOtherRemarks = null
-                    swipeArrived?.reset(newLabel = "Swipe to Complete Trip")
+                    swipeArrived?.reset(newLabel = arrivalSwipeLabel)
                 },
             ) { storageId ->
                 isGiftDistributionPostOtpPhotoCapture = false
@@ -4257,7 +4266,7 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
             photoFile = photoFile,
             onGiveUp = {
                 isGiftDistributionPostOtpPhotoCapture = false
-                swipeArrived?.reset(newLabel = "Swipe to Complete Trip")
+                swipeArrived?.reset(newLabel = arrivalSwipeLabel)
             },
         ) { storageId ->
         viewLifecycleOwner.lifecycleScope.launch {
@@ -4276,7 +4285,7 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
                 )
                 if (!metResp.success) {
                     isGiftDistributionPostOtpPhotoCapture = false
-                    swipeArrived?.reset(newLabel = "Swipe to Complete Trip")
+                    swipeArrived?.reset(newLabel = arrivalSwipeLabel)
                     Toast.makeText(
                         requireContext(),
                         metResp.error ?: "Failed to mark client met",
@@ -4297,7 +4306,7 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
                 )
                 if (!outcomeResp.success) {
                     isGiftDistributionPostOtpPhotoCapture = false
-                    swipeArrived?.reset(newLabel = "Swipe to Complete Trip")
+                    swipeArrived?.reset(newLabel = arrivalSwipeLabel)
                     Toast.makeText(
                         requireContext(),
                         outcomeResp.error ?: "Failed to set outcome",
@@ -4314,7 +4323,7 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
                 finalizeCompleteVisit()
             } catch (e: Exception) {
                 isGiftDistributionPostOtpPhotoCapture = false
-                swipeArrived?.reset(newLabel = "Swipe to Complete Trip")
+                swipeArrived?.reset(newLabel = arrivalSwipeLabel)
                 // Show the backend's real {error:"..."} instead of a bare "HTTP 500".
                 val msg = httpErrorMessage(e) ?: e.message ?: "Network error"
                 toastSafe(msg, Toast.LENGTH_LONG)
@@ -4366,6 +4375,14 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
             }
             return
         }
+
+        // MMS-279: the CP meeting is still recording (screen reopened or a
+        // poll re-rendered) → keep the recording line and "Complete Trip".
+        if (!alreadyArrived && meetingRecordingActive()) {
+            renderMeetingRecordingPhase()
+            return
+        }
+        hideMeetingRecordingLine()
 
         if (renderJointWorkflowActions(alreadyArrived)) return
 
@@ -4430,7 +4447,7 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
 
         btnCompleteCpDetails?.visibility = View.GONE
         swipeArrived?.visibility = View.VISIBLE
-        swipeArrived?.reset(newLabel = "Swipe to Complete Trip")
+        swipeArrived?.reset(newLabel = arrivalSwipeLabel)
 
         // Non-CP arrival with decision captured (plain field visit where
         // OTP verify is the only decision needed) — finalize the trip
@@ -4603,14 +4620,8 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
         // MMS-278: client-meeting CPs record the meeting first, then the
         // arrival photo and the client's OTP (Yes → record → end → photo → OTP).
         val id = visitId
-        if (id != null && !isPureSiteVisit &&
-            MeetingAudioBottomSheet.cpTypeNeedsMeetingAudio(cpType) &&
-            meetingRecordedForVisit != id
-        ) {
-            swipeArrived?.lockAsBusy("Record the meeting")
-            MeetingAudioBottomSheet
-                .newInstance(visitId = id, arrivalPhotoStorageId = null)
-                .showOnce(parentFragmentManager, "cp_meeting_audio")
+        if (id != null && recordsMeetingOnTrip() && meetingRecordedForVisit != id) {
+            startMeetingRecording(id)
             return
         }
         if (ContextCompat.checkSelfPermission(
@@ -4622,6 +4633,120 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
             return
         }
         requestArrivalOtpThenOpenCamera()
+    }
+
+    // ── MMS-279: background meeting recording on the trip ────────────────
+    // Yes (met the client) → recording starts by itself and runs in the
+    // background → "Complete Trip" stops it (upload goes to WorkManager) →
+    // arrival photo → OTP → outcome with the AI suggestion.
+
+    /** Client-meeting CPs record the meeting (New client, Follow-up, SV cum CP). */
+    private fun recordsMeetingOnTrip(): Boolean =
+        isCpVisit() && !isPureSiteVisit && MeetingAudioBottomSheet.cpTypeNeedsMeetingAudio(cpType)
+
+    /** Swipe label before arrival: "End Trip" when Complete Trip comes after the meeting. */
+    private val arrivalSwipeLabel: String
+        get() = if (recordsMeetingOnTrip()) "Swipe to End Trip" else "Swipe to Complete Trip"
+
+    private fun meetingRecordingActive(): Boolean {
+        val id = visitId ?: return false
+        return recordsMeetingOnTrip() && MeetingAudioRecorder.isRecording(MeetingAudioRecorder.cpKey(id))
+    }
+
+    private val micPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val id = visitId ?: return@registerForActivityResult
+        if (granted) {
+            startMeetingRecording(id)
+        } else {
+            toastSafe("Microphone not allowed. Continuing without the meeting recording.", Toast.LENGTH_LONG)
+            continueWithoutMeetingRecording(id)
+        }
+    }
+
+    private fun startMeetingRecording(id: String) {
+        val ctx = context ?: return
+        if (!MeetingAudioRecorder.hasMicPermission(ctx)) {
+            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            return
+        }
+        val started = MeetingAudioRecorder.start(
+            ctx.applicationContext,
+            MeetingAudioRecorder.cpKey(id),
+            "Recording the client meeting",
+        )
+        if (!started) {
+            MaterialAlertDialogBuilder(ctx)
+                .setTitle("Recording didn't start")
+                .setMessage("The microphone may be busy (is a call on?).")
+                .setCancelable(false)
+                .setPositiveButton("Try again") { _, _ -> startMeetingRecording(id) }
+                .setNegativeButton("Continue without recording") { _, _ -> continueWithoutMeetingRecording(id) }
+                .show()
+            return
+        }
+        renderMeetingRecordingPhase()
+    }
+
+    private fun continueWithoutMeetingRecording(id: String) {
+        meetingRecordedForVisit = id
+        startCpYesPath()
+    }
+
+    /** Trip screen while the meeting records: timer line + "Complete Trip". */
+    private fun renderMeetingRecordingPhase() {
+        arrivalInProgress = true
+        swipeArrived?.visibility = View.GONE
+        btnCompleteCpDetails?.visibility = View.VISIBLE
+        btnCompleteCpDetails?.isEnabled = true
+        btnCompleteCpDetails?.text = "Complete Trip"
+        btnCompleteCpDetails?.setOnClickListener { onCompleteMeetingTripClicked() }
+        tvMeetingRecording?.visibility = View.VISIBLE
+        meetingTicker.removeCallbacks(meetingTickerRunnable)
+        meetingTickerRunnable.run()
+    }
+
+    private val meetingTicker = Handler(Looper.getMainLooper())
+    private val meetingTickerRunnable = object : Runnable {
+        override fun run() {
+            if (!meetingRecordingActive()) {
+                tvMeetingRecording?.visibility = View.GONE
+                return
+            }
+            val seconds = MeetingAudioRecorder.elapsedMs() / 1000
+            tvMeetingRecording?.text = String.format(
+                java.util.Locale.US,
+                "● Recording  %02d:%02d:%02d",
+                seconds / 3600,
+                (seconds / 60) % 60,
+                seconds % 60,
+            )
+            meetingTicker.postDelayed(this, 1000)
+        }
+    }
+
+    private fun hideMeetingRecordingLine() {
+        meetingTicker.removeCallbacks(meetingTickerRunnable)
+        tvMeetingRecording?.visibility = View.GONE
+    }
+
+    /** Stops the recording, hands the upload to WorkManager, then photo → OTP. */
+    private fun onCompleteMeetingTripClicked() {
+        val id = visitId ?: return
+        val app = context?.applicationContext ?: return
+        hideMeetingRecordingLine()
+        val recording = MeetingAudioRecorder.stop(app, MeetingAudioRecorder.cpKey(id))
+        if (recording != null) {
+            MeetingAudioUploadWorker.enqueue(app, MeetingAudioUploadWorker.KIND_CP, id, recording)
+        } else {
+            toastSafe("The meeting recording could not be saved.", Toast.LENGTH_LONG)
+        }
+        meetingRecordedForVisit = id
+        btnCompleteCpDetails?.visibility = View.GONE
+        swipeArrived?.visibility = View.VISIBLE
+        swipeArrived?.lockAsBusy("Arrival photo")
+        startCpYesPath()
     }
 
     // KOS-52: "No, didn't see client" path — capture a photo for proof, upload
@@ -4652,7 +4777,7 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
     private fun resetClientNotMetCapture(message: String? = null) {
         arrivalInProgress = false
         cpNoPathPhotoCapture = false
-        swipeArrived?.reset(newLabel = "Swipe to Complete Trip")
+        swipeArrived?.reset(newLabel = arrivalSwipeLabel)
         message?.let {
             toastSafe(it, Toast.LENGTH_LONG)
         }
@@ -4667,7 +4792,7 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
             onGiveUp = {
                 arrivalInProgress = false
                 cpNoPathPhotoCapture = false
-                swipeArrived?.reset(newLabel = "Swipe to Complete Trip")
+                swipeArrived?.reset(newLabel = arrivalSwipeLabel)
             },
         ) { storageId ->
             pendingArrivalStorageId = storageId
@@ -4679,7 +4804,7 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
     private fun completeCpVisitWithoutClient(optionalRemark: String?) {
         val cpId = cpVisitId ?: run {
             arrivalInProgress = false
-            swipeArrived?.reset(newLabel = "Swipe to Complete Trip")
+            swipeArrived?.reset(newLabel = arrivalSwipeLabel)
             return
         }
         swipeArrived?.lockAsBusy("Completing visit...")
@@ -4720,7 +4845,7 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
                 if (!metResp.success) {
                     arrivalInProgress = false
                     cpNoPathPhotoCapture = false
-                    swipeArrived?.reset(newLabel = "Swipe to Complete Trip")
+                    swipeArrived?.reset(newLabel = arrivalSwipeLabel)
                     toastSafe(metResp.error ?: "Failed to record client status", Toast.LENGTH_LONG)
                     return@launch
                 }
@@ -4740,7 +4865,7 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
                 if (!outcomeResp.success) {
                     arrivalInProgress = false
                     cpNoPathPhotoCapture = false
-                    swipeArrived?.reset(newLabel = "Swipe to Complete Trip")
+                    swipeArrived?.reset(newLabel = arrivalSwipeLabel)
                     toastSafe(outcomeResp.error ?: "Failed to set outcome", Toast.LENGTH_LONG)
                     return@launch
                 }
@@ -4762,7 +4887,7 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 arrivalInProgress = false
                 cpNoPathPhotoCapture = false
-                swipeArrived?.reset(newLabel = "Swipe to Complete Trip")
+                swipeArrived?.reset(newLabel = arrivalSwipeLabel)
                 Toast.makeText(
                     requireContext(),
                     serverErrorMessage(e) ?: e.message ?: "Network error",
@@ -4951,7 +5076,7 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
                     arrivalConfirmedForProgress = true
                     renderArrivalPhase(alreadyArrived = true)
                 } else {
-                    swipeArrived?.reset(newLabel = "Swipe to Complete Trip")
+                    swipeArrived?.reset(newLabel = arrivalSwipeLabel)
                 }
                 Toast.makeText(
                     requireContext(),

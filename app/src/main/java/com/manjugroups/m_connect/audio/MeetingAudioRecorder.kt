@@ -285,7 +285,7 @@ class MeetingAudioRecorderService : Service() {
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_chat_mic)
             .setContentTitle(title)
-            .setContentText("Recording is on. Tap Stop Recording in the app when you finish.")
+            .setContentText("Recording is on. Finish it in the app when the meeting is over.")
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setContentIntent(pending)
