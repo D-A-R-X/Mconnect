@@ -25,4 +25,11 @@ class SiteVisitOutcomeAccessTest {
         assertFalse(siteVisitOutcomeCanBeRecorded("scheduled", null))
         assertFalse(siteVisitOutcomeCanBeRecorded("on_site", null))
     }
+
+    @Test
+    fun `QR-scanned on site opens the outcome (MMS-278)`() {
+        assertTrue(siteVisitOutcomeCanBeRecorded("on_site", null, qrScanned = true))
+        assertFalse(siteVisitOutcomeCanBeRecorded("on_site", "follow_up", qrScanned = true))
+        assertFalse(siteVisitOutcomeCanBeRecorded("scheduled", null, qrScanned = true))
+    }
 }

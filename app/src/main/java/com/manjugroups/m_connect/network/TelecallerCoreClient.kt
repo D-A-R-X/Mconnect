@@ -25,7 +25,8 @@ import java.util.concurrent.TimeUnit
  */
 object TelecallerCoreClient {
 
-    private const val CORE_BASE_URL = "https://api-telecaller.theairix.com"
+    // Prod by default (BuildConfig); the devServer build points at dev-telecaller.
+    private val CORE_BASE_URL = com.manjugroups.m_connect.BuildConfig.TELECALLER_CORE_URL
     private const val REFRESH_SKEW_MS = 60_000L
 
     private val gson = Gson()

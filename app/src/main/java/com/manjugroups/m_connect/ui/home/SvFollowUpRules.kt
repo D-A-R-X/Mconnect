@@ -40,6 +40,7 @@ object SvFollowUpRules {
 
     const val REMARKS_MIN = 250
     const val REMARKS_MAX = 500
+    const val LOCATION_REASON_MAX = 300
 
     /** What the form holds (numbers as typed). */
     data class Draft(
@@ -49,6 +50,8 @@ object SvFollowUpRules {
         val locationLat: Double? = null,
         val locationLng: Double? = null,
         val locationPlaceId: String? = null,
+        /** Optional typed reason for the location (MMS-279). */
+        val locationReason: String = "",
         val distanceKm: String = "",
         val preferredBudget: String? = null,
         val handCashAmount: String = "",
@@ -154,6 +157,9 @@ object SvFollowUpRules {
                 d.locationLng?.let { put("lng", it) }
                 d.locationPlaceId?.let { put("placeId", it) }
             }
+            normalizeRemarks(d.locationReason).take(LOCATION_REASON_MAX)
+                .takeIf { it.isNotEmpty() }
+                ?.let { out["locationReason"] = it }
         }
         if ("distance" in ticked) number(d.distanceKm)?.let { out["distanceKm"] = it }
         if ("budget" in ticked) d.preferredBudget?.let { out["preferredBudget"] = it }

@@ -84,4 +84,36 @@ class SvFollowUpRulesTest {
         )
         assertEquals(listOf("location", "budget"), SvFollowUpRules.ordered(setOf("budget", "location")))
     }
+
+    @Test
+    fun locationReasonIsSentOnlyWithLocationAndTrimmed() {
+        val withReason = SvFollowUpRules.Draft(
+            reasons = listOf("location"),
+            locationLabel = "Tambaram",
+            locationPincode = "600045",
+            locationReason = "  Client   wants a plot near   Tambaram ",
+        )
+        assertEquals(
+            mapOf(
+                "location" to mapOf("label" to "Tambaram", "pincode" to "600045"),
+                "locationReason" to "Client wants a plot near Tambaram",
+            ),
+            SvFollowUpRules.details(withReason),
+        )
+        // Optional: no reason typed → no key.
+        assertEquals(
+            mapOf("location" to mapOf("label" to "Tambaram")),
+            SvFollowUpRules.details(SvFollowUpRules.Draft(reasons = listOf("location"), locationLabel = "Tambaram")),
+        )
+        // Location not ticked → the reason is not sent.
+        assertEquals(
+            emptyMap<String, Any>(),
+            SvFollowUpRules.details(SvFollowUpRules.Draft(reasons = emptyList(), locationReason = "near Tambaram")),
+        )
+        // Capped at 300 characters.
+        val long = SvFollowUpRules.details(
+            SvFollowUpRules.Draft(reasons = listOf("location"), locationLabel = "X", locationReason = "a b ".repeat(200)),
+        )["locationReason"] as String
+        assertEquals(SvFollowUpRules.LOCATION_REASON_MAX, long.length)
+    }
 }

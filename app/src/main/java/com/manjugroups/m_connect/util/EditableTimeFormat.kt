@@ -1,5 +1,6 @@
 package com.manjugroups.m_connect.util
 
+import java.text.ParsePosition
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -41,11 +42,16 @@ object EditableTimeFormat {
             ?.getOrNull(1)
             ?: value
 
+        val text = timeOnly.uppercase(Locale.US)
+        // A pattern counts only when it reads the WHOLE text. SimpleDateFormat
+        // .parse(String) stops early, so "HH:mm" used to read "01:00 PM" as
+        // 01:00 and drop the PM: a 1 PM visit was saved as 1 AM.
         return inputPatterns.firstNotNullOfOrNull { pattern ->
             runCatching {
+                val position = ParsePosition(0)
                 SimpleDateFormat(pattern, Locale.US).apply {
                     isLenient = false
-                }.parse(timeOnly.uppercase(Locale.US))
+                }.parse(text, position)?.takeIf { position.index == text.length }
             }.getOrNull()
         }
     }

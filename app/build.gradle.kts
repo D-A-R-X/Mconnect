@@ -115,6 +115,8 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         buildConfigField("String", "BASE_URL", "\"${baseUrl}\"")
+        // telecaller-core. Prod by default; the devServer build points at dev.
+        buildConfigField("String", "TELECALLER_CORE_URL", "\"https://api-telecaller.theairix.com\"")
         buildConfigField("String", "APP_URL", "\"${appUrl}\"")
         buildConfigField("String", "STORAGE_BASE_URL", "\"${storageBaseUrl}\"")
         buildConfigField("boolean", "STORAGE_UPLOADS_ENABLED", storageUploadsEnabled.toString())
@@ -130,6 +132,20 @@ android {
         // Side-by-side "Lens Test" app (assembleLensTest): opens straight into
         // the Lens capture in dry-run mode (no login, no upload) so capture can
         // be checked on a phone that has the Play build. Own package, own launcher.
+        // Side-by-side "devServer" app (assembleDevServer): the debug app
+        // pointed at the DEV servers, so new features can be tried on a phone
+        // without touching prod data. Own package (.dev), installs next to the
+        // prod app. Prod/debug/release builds are unchanged.
+        create("devServer") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".dev"
+            versionNameSuffix = "-dev"
+            matchingFallbacks += listOf("debug")
+            buildConfigField("String", "BASE_URL", "\"https://dev-cvx-http-mg.theairix.com/\"")
+            buildConfigField("String", "APP_URL", "\"https://dev-mg.theairix.com/\"")
+            buildConfigField("String", "STORAGE_BASE_URL", "\"https://dev-mg.theairix.com/\"")
+            buildConfigField("String", "TELECALLER_CORE_URL", "\"https://dev-telecaller.theairix.com\"")
+        }
         create("lensTest") {
             initWith(getByName("debug"))
             applicationIdSuffix = ".lenstest"

@@ -1506,7 +1506,7 @@
                             android:layout_height="wrap_content"
                             android:layout_marginStart="8dp"
                             android:fontFamily="@font/inter_semibold"
-                            android:text="Converted as Booking"
+                            android:text="Booking"
                             android:textColor="@android:color/white"
                             android:textSize="13sp" />
                     </LinearLayout>
@@ -1564,7 +1564,7 @@
                             android:layout_height="wrap_content"
                             android:layout_marginStart="8dp"
                             android:fontFamily="@font/inter_semibold"
-                            android:text="Booking Follow Up"
+                            android:text="Not Booking"
                             android:textColor="@android:color/white"
                             android:textSize="13sp" />
                     </LinearLayout>

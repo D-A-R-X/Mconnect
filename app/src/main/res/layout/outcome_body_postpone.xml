@@ -172,6 +172,27 @@
                     android:contentDescription="@null"
                     android:src="@drawable/ic_outcome_chevron_right" />
             </LinearLayout>
+            <!-- MMS-279: why this location (optional, typed). -->
+            <TextView
+                style="@style/OutcomeFieldLabel"
+                android:text="Location reason (optional)" />
+            <EditText
+                android:id="@+id/etFuLocationReason"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:background="@drawable/bg_outcome_field_pill"
+                android:fontFamily="@font/inter_medium"
+                android:gravity="top"
+                android:hint="e.g. Client wants a plot near Tambaram"
+                android:includeFontPadding="false"
+                android:inputType="textMultiLine|textCapSentences"
+                android:maxLength="300"
+                android:minLines="2"
+                android:padding="12dp"
+                android:textColor="#101828"
+                android:textColorHint="#94A3B8"
+                android:textSize="13sp" />
         </LinearLayout>
 
         <CheckBox
@@ -427,10 +448,35 @@
             android:layout_marginBottom="10dp"
             android:orientation="vertical"
             android:visibility="gone">
-            <TextView
-                style="@style/OutcomeFieldLabel"
-                android:layout_marginTop="0dp"
-                android:text="Remarks" />
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+                <TextView
+                    style="@style/OutcomeFieldLabel"
+                    android:layout_width="0dp"
+                    android:layout_weight="1"
+                    android:layout_marginTop="0dp"
+                    android:text="Remarks" />
+                <!-- MMS-279: speak the remarks; the text is filled in the box. -->
+                <TextView
+                    android:id="@+id/btnFuMisguidedSpeak"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:background="@drawable/bg_outcome_field_pill"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:fontFamily="@font/inter_semibold"
+                    android:includeFontPadding="false"
+                    android:paddingStart="12dp"
+                    android:paddingTop="8dp"
+                    android:paddingEnd="12dp"
+                    android:paddingBottom="8dp"
+                    android:text="🎤 Record"
+                    android:textColor="#175CD3"
+                    android:textSize="12sp" />
+            </LinearLayout>
             <EditText
                 android:id="@+id/etFuMisguided"
                 android:layout_width="match_parent"
@@ -480,10 +526,35 @@
             android:layout_marginBottom="10dp"
             android:orientation="vertical"
             android:visibility="gone">
-            <TextView
-                style="@style/OutcomeFieldLabel"
-                android:layout_marginTop="0dp"
-                android:text="Remarks" />
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+                <TextView
+                    style="@style/OutcomeFieldLabel"
+                    android:layout_width="0dp"
+                    android:layout_weight="1"
+                    android:layout_marginTop="0dp"
+                    android:text="Remarks" />
+                <!-- MMS-279: speak the remarks; the text is filled in the box. -->
+                <TextView
+                    android:id="@+id/btnFuHospitalitySpeak"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:background="@drawable/bg_outcome_field_pill"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:fontFamily="@font/inter_semibold"
+                    android:includeFontPadding="false"
+                    android:paddingStart="12dp"
+                    android:paddingTop="8dp"
+                    android:paddingEnd="12dp"
+                    android:paddingBottom="8dp"
+                    android:text="🎤 Record"
+                    android:textColor="#175CD3"
+                    android:textSize="12sp" />
+            </LinearLayout>
             <EditText
                 android:id="@+id/etFuHospitality"
                 android:layout_width="match_parent"

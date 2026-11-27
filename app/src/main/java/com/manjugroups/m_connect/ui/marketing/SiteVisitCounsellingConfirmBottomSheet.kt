@@ -59,6 +59,9 @@ class SiteVisitCounsellingConfirmBottomSheet : BottomSheetDialogFragment() {
         val outcomeNotes = requireArguments().getString(ARG_OUTCOME_NOTES).orEmpty()
         val canStartCounselling =
             requireArguments().getBoolean(ARG_CAN_START_COUNSELLING, false)
+        // MMS-278: only the SV's Site Incharge starts counselling (and the
+        // recording) from here; anyone else just marks the client On Site.
+        val startsRecording = requireArguments().getBoolean(ARG_STARTS_RECORDING, false)
         val canRecordOutcome =
             requireArguments().getBoolean(ARG_CAN_RECORD_OUTCOME, false)
         val isOngoing = visitStatus == "on_counselling"
@@ -141,7 +144,10 @@ class SiteVisitCounsellingConfirmBottomSheet : BottomSheetDialogFragment() {
         accessNote.text = when {
             isCompleted -> "The site visit outcome has been recorded."
             showOutcome -> "You will be redirected to the outcome page in 5s"
-            showStart -> "Confirm only when counselling is actually starting."
+            showStart && startsRecording ->
+                "The recording starts when you tap Start counselling. Tap it only when counselling is starting."
+            showStart ->
+                "This marks the client On Site. The Site Incharge ($inchargeContact) starts counselling."
             isOngoing ->
                 "Counselling is in progress. You don't have access to close " +
                     "this site visit — please contact the Site Incharge " +
@@ -162,7 +168,7 @@ class SiteVisitCounsellingConfirmBottomSheet : BottomSheetDialogFragment() {
         view.findViewById<View>(R.id.btnCancelCounselling).setOnClickListener { dismiss() }
         view.findViewById<TextView>(R.id.btnStartCounselling).apply {
             visibility = if (showStart) View.VISIBLE else View.GONE
-            text = "Start counselling"
+            text = if (startsRecording) "Start counselling" else "Mark client On Site"
             setOnClickListener {
                 if (showStart) {
                     actionTaken = true
@@ -171,6 +177,7 @@ class SiteVisitCounsellingConfirmBottomSheet : BottomSheetDialogFragment() {
                         bundleOf(
                             KEY_SITE_VISIT_ID to siteVisitId,
                             KEY_LEAD_TEMPERATURE to leadTemperature,
+                            KEY_START_RECORDING to startsRecording,
                         ),
                     )
                     dismiss()
@@ -239,7 +246,7 @@ class SiteVisitCounsellingConfirmBottomSheet : BottomSheetDialogFragment() {
     private fun outcomeLabel(outcome: String?): String = when (outcome) {
         "converted_to_booking" -> "Converted as Booking"
         "not_interested" -> "Client Not Interested"
-        "follow_up", "postponed" -> "Booking Follow Up"
+        "follow_up", "postponed" -> "Not Booking"
         "interested" -> "Interested"
         "other" -> "Other"
         else -> "Outcome not recorded"
@@ -254,6 +261,7 @@ class SiteVisitCounsellingConfirmBottomSheet : BottomSheetDialogFragment() {
         const val RESULT_KEY_CLOSED = "site_visit_counselling_closed"
         const val KEY_SITE_VISIT_ID = "site_visit_id"
         const val KEY_LEAD_TEMPERATURE = "lead_temperature"
+        const val KEY_START_RECORDING = "start_recording"
 
         private const val ARG_SITE_VISIT_ID = "arg_site_visit_id"
         private const val ARG_PROJECT_NAME = "arg_project_name"
@@ -271,6 +279,7 @@ class SiteVisitCounsellingConfirmBottomSheet : BottomSheetDialogFragment() {
         private const val ARG_OUTCOME_NOTES = "arg_outcome_notes"
         private const val ARG_CAN_START_COUNSELLING = "arg_can_start_counselling"
         private const val ARG_CAN_RECORD_OUTCOME = "arg_can_record_outcome"
+        private const val ARG_STARTS_RECORDING = "arg_starts_recording"
 
         fun newInstance(
             siteVisitId: String,
@@ -289,6 +298,7 @@ class SiteVisitCounsellingConfirmBottomSheet : BottomSheetDialogFragment() {
             outcomeNotes: String?,
             canStartCounselling: Boolean,
             canRecordOutcome: Boolean = false,
+            startsRecording: Boolean = false,
         ) = SiteVisitCounsellingConfirmBottomSheet().apply {
             arguments = bundleOf(
                 ARG_SITE_VISIT_ID to siteVisitId,
@@ -307,6 +317,7 @@ class SiteVisitCounsellingConfirmBottomSheet : BottomSheetDialogFragment() {
                 ARG_OUTCOME_NOTES to outcomeNotes,
                 ARG_CAN_START_COUNSELLING to canStartCounselling,
                 ARG_CAN_RECORD_OUTCOME to canRecordOutcome,
+                ARG_STARTS_RECORDING to startsRecording,
             )
         }
     }
