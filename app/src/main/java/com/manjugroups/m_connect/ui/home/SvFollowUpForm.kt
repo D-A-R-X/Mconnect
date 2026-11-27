@@ -24,7 +24,7 @@ import kotlinx.coroutines.CoroutineScope
 class SvFollowUpForm(
     private val root: View,
     private val scope: CoroutineScope,
-    /** Opens voice typing for a remarks box ("misguided_visit" / "hospitality_service"). */
+    /** Record tapped for a remarks box ("misguided_visit" / "hospitality_service"). */
     private val onSpeak: ((reasonKey: String) -> Unit)? = null,
 ) {
 
@@ -115,18 +115,62 @@ class SvFollowUpForm(
         }
     }
 
+    private fun remarksBox(reasonKey: String): EditText? = when (reasonKey) {
+        "misguided_visit" -> etMisguided
+        "hospitality_service" -> etHospitality
+        else -> null
+    }
+
+    private fun recordButton(reasonKey: String): TextView? = when (reasonKey) {
+        "misguided_visit" -> root.findViewById(R.id.btnFuMisguidedSpeak)
+        "hospitality_service" -> root.findViewById(R.id.btnFuHospitalitySpeak)
+        else -> null
+    }
+
     /** Adds spoken text to the remarks box of [reasonKey] (after what is typed). */
     fun appendSpokenText(reasonKey: String, spoken: String) {
-        val edit = when (reasonKey) {
-            "misguided_visit" -> etMisguided
-            "hospitality_service" -> etHospitality
-            else -> null
-        } ?: return
+        val edit = remarksBox(reasonKey) ?: return
         val text = spoken.trim()
         if (text.isEmpty()) return
         val current = edit.text?.toString()?.trimEnd().orEmpty()
         edit.setText(if (current.isEmpty()) text else "$current $text")
         edit.setSelection(edit.text?.length ?: 0)
+    }
+
+    enum class RecordState { IDLE, CONNECTING, LISTENING, FINISHING }
+
+    /** What was typed before Record started; live text goes after it. */
+    private val liveBase = mutableMapOf<String, String>()
+
+    fun beginLiveText(reasonKey: String) {
+        liveBase[reasonKey] = remarksBox(reasonKey)?.text?.toString()?.trimEnd().orEmpty()
+    }
+
+    /** Typed text + everything Airix has written so far (call on the main thread). */
+    fun showLiveText(reasonKey: String, spoken: String) {
+        val edit = remarksBox(reasonKey) ?: return
+        val base = liveBase[reasonKey].orEmpty()
+        val text = spoken.trim()
+        edit.setText(if (base.isEmpty()) text else if (text.isEmpty()) base else "$base $text")
+        edit.setSelection(edit.text?.length ?: 0)
+    }
+
+    /** Record button label for [reasonKey]; the other one is disabled while busy. */
+    fun setRecordState(reasonKey: String, state: RecordState) {
+        val (label, color) = when (state) {
+            RecordState.IDLE -> "🎤 Record" to "#175CD3"
+            RecordState.CONNECTING -> "Starting…" to "#667085"
+            RecordState.LISTENING -> "■ Stop" to "#D92D20"
+            RecordState.FINISHING -> "Writing…" to "#667085"
+        }
+        recordButton(reasonKey)?.apply {
+            text = label
+            setTextColor(Color.parseColor(color))
+            isEnabled = state == RecordState.IDLE || state == RecordState.LISTENING
+        }
+        val otherKey = if (reasonKey == "misguided_visit") "hospitality_service" else "misguided_visit"
+        recordButton(otherKey)?.isEnabled = state == RecordState.IDLE
+        remarksBox(reasonKey)?.isEnabled = state == RecordState.IDLE
     }
 
     fun setVisible(visible: Boolean) {

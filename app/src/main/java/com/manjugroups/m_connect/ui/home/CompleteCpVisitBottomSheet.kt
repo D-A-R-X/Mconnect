@@ -230,6 +230,106 @@ class CompleteCpVisitBottomSheet : BottomSheetDialogFragment() {
             if (!spoken.isNullOrEmpty()) svFollowUpForm?.appendSpokenText(target, spoken)
         }
 
+    // ── Not Booking remarks "Record" with Airix (MMS-279) ─────────────────
+    // Tamil / Tanglish / English: the mic streams to a short Airix live
+    // session and the text fills the remarks box as the staff talks. When
+    // Airix isn't available the phone's voice typing (English) is used.
+
+    private var dictation: com.manjugroups.m_connect.audio.LiveDictation? = null
+    private var dictationReason: String? = null
+    private var dictationMicPendingReason: String? = null
+    private var dictationStarting = false
+
+    private val dictationMicPermission =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            val reason = dictationMicPendingReason
+            dictationMicPendingReason = null
+            if (reason == null) return@registerForActivityResult
+            if (granted) startDictation(reason)
+            else toastSafe("Allow the microphone to record the remarks, or type them.", Toast.LENGTH_LONG)
+        }
+
+    private fun onRecordRemarksTapped(reasonKey: String) {
+        if (dictationReason == reasonKey && dictation != null) {
+            stopDictation()
+            return
+        }
+        if (dictation != null || dictationStarting) return
+        val ctx = context ?: return
+        if (androidx.core.content.ContextCompat.checkSelfPermission(ctx, android.Manifest.permission.RECORD_AUDIO) !=
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            dictationMicPendingReason = reasonKey
+            dictationMicPermission.launch(android.Manifest.permission.RECORD_AUDIO)
+            return
+        }
+        startDictation(reasonKey)
+    }
+
+    private fun startDictation(reasonKey: String) {
+        val svId = argSiteVisitId
+        val form = svFollowUpForm ?: return
+        if (svId == null) {
+            startVoiceTyping(reasonKey)
+            return
+        }
+        dictationStarting = true
+        form.setRecordState(reasonKey, SvFollowUpForm.RecordState.CONNECTING)
+        viewLifecycleOwner.lifecycleScope.launch {
+            val answer = kotlinx.coroutines.withTimeoutOrNull(8_000L) {
+                runCatching {
+                    geoApi.createSiteVisitDictationSession(
+                        session.bearerToken,
+                        com.manjugroups.m_connect.network.SiteVisitIdRequest(svId),
+                    )
+                }.getOrNull()
+            }
+            dictationStarting = false
+            if (!isAdded) return@launch
+            val wsUrl = answer?.wsUrl?.takeIf { answer.success && answer.enabled == true && it.isNotBlank() }
+            if (wsUrl == null) {
+                form.setRecordState(reasonKey, SvFollowUpForm.RecordState.IDLE)
+                toastSafe("Airix isn't available right now. Using the phone's voice typing (English).", Toast.LENGTH_LONG)
+                startVoiceTyping(reasonKey)
+                return@launch
+            }
+            form.beginLiveText(reasonKey)
+            val main = android.os.Handler(android.os.Looper.getMainLooper())
+            val live = com.manjugroups.m_connect.audio.LiveDictation.open(
+                wsUrl,
+                onText = { text -> main.post { if (isAdded) svFollowUpForm?.showLiveText(reasonKey, text) } },
+                onFinished = { error ->
+                    main.post {
+                        if (dictationReason == reasonKey) {
+                            dictation = null
+                            dictationReason = null
+                        }
+                        if (!isAdded) return@post
+                        svFollowUpForm?.setRecordState(reasonKey, SvFollowUpForm.RecordState.IDLE)
+                        if (error != null) toastSafe(error, Toast.LENGTH_LONG)
+                    }
+                },
+            )
+            dictation = live
+            dictationReason = reasonKey
+            if (live.start()) form.setRecordState(reasonKey, SvFollowUpForm.RecordState.LISTENING)
+        }
+    }
+
+    override fun onDestroyView() {
+        // The sheet closed while recording: stop the mic and the session now.
+        dictation?.cancel()
+        dictation = null
+        dictationReason = null
+        super.onDestroyView()
+    }
+
+    private fun stopDictation() {
+        val reason = dictationReason ?: return
+        svFollowUpForm?.setRecordState(reason, SvFollowUpForm.RecordState.FINISHING)
+        dictation?.stop()
+    }
+
     private fun startVoiceTyping(reasonKey: String) {
         val intent = android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(
@@ -1702,7 +1802,7 @@ class CompleteCpVisitBottomSheet : BottomSheetDialogFragment() {
         bodyPostpone = view.findViewById(R.id.bodyPostpone)
         tvPostNextDate = view.findViewById(R.id.tvPostNextDate)
         etPostNotes = view.findViewById(R.id.etPostNotes)
-        svFollowUpForm = SvFollowUpForm(view, viewLifecycleOwner.lifecycleScope, onSpeak = ::startVoiceTyping)
+        svFollowUpForm = SvFollowUpForm(view, viewLifecycleOwner.lifecycleScope, onSpeak = ::onRecordRemarksTapped)
         // Next-visit date can't be in the past — a postpone always moves
         // the visit forward.
         view.findViewById<View>(R.id.rowPostNextDate)?.setOnClickListener {
