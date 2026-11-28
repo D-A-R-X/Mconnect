@@ -9,17 +9,19 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.TextView
-import androidx.appcompat.app.AlertDialog
 import androidx.core.content.ContextCompat
+import com.google.android.material.bottomsheet.BottomSheetBehavior
+import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.manjugroups.m_connect.R
 
 /**
- * Reusable, centre-floating outcome picker. Shows one filled-pill button per
- * enabled outcome (icon + label, single accent colour — same shape as the SV
- * outcome buttons, no per-outcome colours). Disabled outcomes are simply not
- * passed in, so they never appear. Purely a selector: it returns the chosen
- * key and touches no business logic. Cancelable — tapping outside / Back
- * dismisses without a selection so the user can re-open and pick again.
+ * Reusable outcome picker, shown as a bottom sheet (MMS-279). Shows one
+ * filled-pill button per enabled outcome (icon + label, single accent colour —
+ * same shape as the SV outcome buttons, no per-outcome colours). Disabled
+ * outcomes are simply not passed in, so they never appear. Purely a selector:
+ * it returns the chosen key and touches no business logic. Cancelable —
+ * tapping outside / Back / swiping it down dismisses without a selection so
+ * the user can re-open and pick again.
  */
 object OutcomeSelectionDialog {
 
@@ -33,7 +35,7 @@ object OutcomeSelectionDialog {
         options: List<Option>,
         onSelect: (String) -> Unit,
         onCancel: (() -> Unit)? = null,
-    ): AlertDialog {
+    ): android.app.Dialog {
         val dp = { v: Int ->
             TypedValue.applyDimension(
                 TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), context.resources.displayMetrics,
@@ -42,9 +44,20 @@ object OutcomeSelectionDialog {
 
         val container = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(22), dp(20), dp(18))
-            background = ContextCompat.getDrawable(context, R.drawable.bg_outcome_dialog)
+            setPadding(dp(20), dp(10), dp(20), dp(28))
+            background = ContextCompat.getDrawable(context, R.drawable.bg_bottom_sheet_white_rounded)
         }
+        // Drag handle, like the app's other bottom sheets.
+        container.addView(View(context).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(40), dp(4)).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                bottomMargin = dp(16)
+            }
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(Color.parseColor("#D0D5DD"))
+                cornerRadius = dp(2).toFloat()
+            }
+        })
 
         container.addView(TextView(context).apply {
             text = title
@@ -62,10 +75,7 @@ object OutcomeSelectionDialog {
             })
         }
 
-        val dialog = AlertDialog.Builder(context)
-            .setView(container)
-            .setCancelable(true)
-            .create()
+        val dialog = BottomSheetDialog(context).apply { setCancelable(true) }
 
         options.forEach { option ->
             // A horizontal row (icon + label) centred as a GROUP — compound
@@ -106,23 +116,17 @@ object OutcomeSelectionDialog {
             container.addView(row)
         }
 
+        dialog.setContentView(container)
         if (onCancel != null) {
             dialog.setOnCancelListener { onCancel() }
         }
         dialog.setOnShowListener {
-            // Float in the middle of the screen with a bounded width, and let the
-            // rounded card show (transparent window so no square frame behind it).
-            dialog.window?.let { w ->
-                w.setBackgroundDrawable(
-                    android.graphics.drawable.ColorDrawable(Color.TRANSPARENT),
-                )
-                val width = (context.resources.displayMetrics.widthPixels * 0.86f).toInt()
-                w.setLayout(width, ViewGroup.LayoutParams.WRAP_CONTENT)
-                w.setGravity(Gravity.CENTER)
-                // Pop in/out from the centre (scale + fade) instead of the
-                // default dialog slide, so it grows from the middle of screen.
-                w.setWindowAnimations(R.style.DialogZoomAnimation)
-            }
+            // Show the whole list at once; the rounded top shows through a
+            // transparent sheet frame.
+            dialog.findViewById<View>(com.google.android.material.R.id.design_bottom_sheet)
+                ?.setBackgroundColor(Color.TRANSPARENT)
+            dialog.behavior.skipCollapsed = true
+            dialog.behavior.state = BottomSheetBehavior.STATE_EXPANDED
         }
         dialog.show()
         return dialog

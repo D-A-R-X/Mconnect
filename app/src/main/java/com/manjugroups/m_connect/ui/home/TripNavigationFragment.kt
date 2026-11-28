@@ -263,7 +263,6 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
     private var btnOpenMaps: LinearLayout? = null
     private var swipeArrived: SwipeToConfirmButton? = null
     /** "● Recording 00:00:05" above Complete Trip while the CP meeting records. */
-    private var tvMeetingRecording: TextView? = null
     private var btnCompleteCpDetails: Button? = null
     private var loadingOverlay: FrameLayout? = null
 
@@ -421,7 +420,6 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
         btnBack = view.findViewById(R.id.btnTripBack)
         btnOpenMaps = view.findViewById(R.id.btnOpenInMaps)
         swipeArrived = view.findViewById(R.id.swipeArrived)
-        tvMeetingRecording = view.findViewById(R.id.tvMeetingRecording)
         btnCompleteCpDetails = view.findViewById(R.id.btnCompleteCpDetails)
         loadingOverlay = view.findViewById(R.id.tripLoadingOverlay)
         mapView = view.findViewById(R.id.mapViewTrip)
@@ -1655,8 +1653,6 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
     }
 
     override fun onDestroyView() {
-        meetingTicker.removeCallbacks(meetingTickerRunnable)
-        tvMeetingRecording = null
         staffTracksJob?.cancel()
         staffTracksJob = null
         staffTracksSkeleton?.cancel()
@@ -4377,12 +4373,11 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
         }
 
         // MMS-279: the CP meeting is still recording (screen reopened or a
-        // poll re-rendered) → keep the recording line and "Complete Trip".
+        // poll re-rendered) → keep "Complete Trip".
         if (!alreadyArrived && meetingRecordingActive()) {
             renderMeetingRecordingPhase()
             return
         }
-        hideMeetingRecordingLine()
 
         if (renderJointWorkflowActions(alreadyArrived)) return
 
@@ -4636,17 +4631,18 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
     }
 
     // ── MMS-279: background meeting recording on the trip ────────────────
-    // Yes (met the client) → recording starts by itself and runs in the
-    // background → "Complete Trip" stops it (upload goes to WorkManager) →
-    // arrival photo → OTP → outcome with the AI suggestion.
+    // "Client Place Reached" → Yes (met the client) → recording starts by
+    // itself and runs in the background, with no recording line on screen →
+    // "Complete Trip" stops it (upload goes to WorkManager) → arrival photo →
+    // OTP → outcome with the AI suggestion.
 
     /** Client-meeting CPs record the meeting (New client, Follow-up, SV cum CP). */
     private fun recordsMeetingOnTrip(): Boolean =
         isCpVisit() && !isPureSiteVisit && MeetingAudioBottomSheet.cpTypeNeedsMeetingAudio(cpType)
 
-    /** Swipe label before arrival: "End Trip" when Complete Trip comes after the meeting. */
+    /** Swipe label before arrival: "Client Place Reached" when Complete Trip comes after the meeting. */
     private val arrivalSwipeLabel: String
-        get() = if (recordsMeetingOnTrip()) "Swipe to End Trip" else "Swipe to Complete Trip"
+        get() = if (recordsMeetingOnTrip()) "Swipe to Client Place Reached" else "Swipe to Complete Trip"
 
     private fun meetingRecordingActive(): Boolean {
         val id = visitId ?: return false
@@ -4695,6 +4691,7 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
     }
 
     /** Trip screen while the meeting records: timer line + "Complete Trip". */
+    /** Recording runs in the background; only "Complete Trip" shows (it stops it). */
     private fun renderMeetingRecordingPhase() {
         arrivalInProgress = true
         swipeArrived?.visibility = View.GONE
@@ -4702,40 +4699,12 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
         btnCompleteCpDetails?.isEnabled = true
         btnCompleteCpDetails?.text = "Complete Trip"
         btnCompleteCpDetails?.setOnClickListener { onCompleteMeetingTripClicked() }
-        tvMeetingRecording?.visibility = View.VISIBLE
-        meetingTicker.removeCallbacks(meetingTickerRunnable)
-        meetingTickerRunnable.run()
-    }
-
-    private val meetingTicker = Handler(Looper.getMainLooper())
-    private val meetingTickerRunnable = object : Runnable {
-        override fun run() {
-            if (!meetingRecordingActive()) {
-                tvMeetingRecording?.visibility = View.GONE
-                return
-            }
-            val seconds = MeetingAudioRecorder.elapsedMs() / 1000
-            tvMeetingRecording?.text = String.format(
-                java.util.Locale.US,
-                "● Recording  %02d:%02d:%02d",
-                seconds / 3600,
-                (seconds / 60) % 60,
-                seconds % 60,
-            )
-            meetingTicker.postDelayed(this, 1000)
-        }
-    }
-
-    private fun hideMeetingRecordingLine() {
-        meetingTicker.removeCallbacks(meetingTickerRunnable)
-        tvMeetingRecording?.visibility = View.GONE
     }
 
     /** Stops the recording, hands the upload to WorkManager, then photo → OTP. */
     private fun onCompleteMeetingTripClicked() {
         val id = visitId ?: return
         val app = context?.applicationContext ?: return
-        hideMeetingRecordingLine()
         val recording = MeetingAudioRecorder.stop(app, MeetingAudioRecorder.cpKey(id))
         if (recording != null) {
             MeetingAudioUploadWorker.enqueue(app, MeetingAudioUploadWorker.KIND_CP, id, recording)
@@ -5040,7 +5009,17 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
                     android.util.Log.w("TripNav", "Post-completion refresh failed", it)
                 }
                 val revisit = pendingCpRevisit
-                if (cpStatus == "pending_gm_approval") {
+                // MMS-279: a CP outcome ends on an "Outcome Completed" sheet
+                // naming the outcome; "Back to Home" leaves the trip.
+                val outcomeLabel = if (isCpBackedVisit) {
+                    cpOutcomeCompletedLabel(
+                        cpOutcome,
+                        svFixed = cpIsSvFixed || arguments?.getString(ARG_VISIT_CATEGORY) == "sv_cum_cp",
+                    )
+                } else {
+                    null
+                }
+                if (cpStatus == "pending_gm_approval" && (revisit != null || outcomeLabel == null)) {
                     toastSafe("Outcome saved and waiting for GM approval")
                 }
                 if (revisit != null) {
@@ -5051,10 +5030,20 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
                     }
                 } else if (cpStatus == "pending_gm_approval") {
                     showClientNotSeenCompletion = false
-                    navigateUp()
+                    if (outcomeLabel != null) {
+                        CpTripCompletedBottomSheet.outcomeCompleted(outcomeLabel, waitingForGmApproval = true)
+                            .showOnce(parentFragmentManager, "cp_outcome_completed")
+                    } else {
+                        navigateUp()
+                    }
                 } else if (showClientNotSeenCompletion) {
                     showClientNotSeenCompletion = false
                     CpTripCompletedBottomSheet().showOnce(parentFragmentManager, "cp_trip_completed")
+                } else if (
+                    outcomeLabel != null && cpStatus != null && completion.alreadyCompleted != true
+                ) {
+                    CpTripCompletedBottomSheet.outcomeCompleted(outcomeLabel, waitingForGmApproval = false)
+                        .showOnce(parentFragmentManager, "cp_outcome_completed")
                 } else {
                     val message = if (cpStatus == "pending_gm_approval") {
                         "Outcome saved and waiting for GM approval"

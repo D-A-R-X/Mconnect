@@ -152,7 +152,7 @@ class CompleteCpVisitBottomSheet : BottomSheetDialogFragment() {
     private var referralContinuation: (() -> Unit)? = null
     private var cancelReasonShown: Boolean = false
     // The reusable centre outcome-picker (shown when a type still needs choosing).
-    private var outcomePickerDialog: androidx.appcompat.app.AlertDialog? = null
+    private var outcomePickerDialog: android.app.Dialog? = null
     // The Material bottom-sheet container view (design_bottom_sheet). Hidden
     // (alpha 0) while the picker floats over the screen so the sheet + picker
     // never show at once; revealed once an outcome is chosen.
@@ -1143,13 +1143,13 @@ class CompleteCpVisitBottomSheet : BottomSheetDialogFragment() {
         val opt = com.manjugroups.m_connect.ui.common.OutcomeSelectionDialog::Option
         val list = mutableListOf<com.manjugroups.m_connect.ui.common.OutcomeSelectionDialog.Option>()
         if (lockedFromProposedSv || svFixedHint) {
-            // MMS-279: four outcomes for an SV-fixed CP. Site Visit keeps the
-            // fixed date (confirm) or takes a new one (reschedule) in the same
-            // form; Not Interested also covers a cancelled visit; no Follow-up.
-            list.add(opt("BOOKING", "Converted as Booking", R.drawable.ic_outcome_booking))
-            list.add(opt("SITE_VISIT", "Site Visit Confirmed / Rescheduled", R.drawable.ic_outcome_site_visit))
-            list.add(opt("NOT_INTERESTED", "Client Not Interested / Cancelled", R.drawable.ic_outcome_not_interested))
-            list.add(opt("REJECT", "Rejected", R.drawable.ic_outcome_not_interested))
+            // MMS-279: four outcomes for an SV-fixed CP, in this order. Site
+            // Visit keeps the fixed date (confirm) or takes a new one
+            // (reschedule) in the same form; Not Interested also covers a
+            // cancelled visit; no Follow-up.
+            svFixedCpOutcomeOptions().forEach { (key, label) ->
+                list.add(opt(key, label, svFixedCpOutcomeIcon(key)))
+            }
             return list
         }
         // An SV-cum-CP completion IS a site visit, so it uses the SV-style

@@ -13,6 +13,12 @@ import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.bottomsheet.BottomSheetDialogFragment
 import com.manjugroups.m_connect.R
 
+/**
+ * End of a CP trip. With no arguments: "Trip Completed" for a client not
+ * seen. [outcomeCompleted]: "Outcome Completed" with the outcome chosen
+ * (MMS-279), or "Outcome Saved" while it waits for GM approval.
+ * "Back to Home" sends [RESULT_KEY].
+ */
 class CpTripCompletedBottomSheet : BottomSheetDialogFragment() {
     override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
         val dialog = BottomSheetDialog(requireContext(), theme)
@@ -38,6 +44,17 @@ class CpTripCompletedBottomSheet : BottomSheetDialogFragment() {
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
+        val args = arguments
+        if (args != null && args.containsKey(ARG_TITLE)) {
+            view.findViewById<TextView>(R.id.tvCpCompleteTitle).text = args.getString(ARG_TITLE)
+            view.findViewById<TextView>(R.id.tvCpCompleteMessage).text = args.getString(ARG_MESSAGE)
+            val outcome = args.getString(ARG_OUTCOME_LABEL)
+            view.findViewById<View>(R.id.layoutCpCompleteInfo).visibility =
+                if (outcome.isNullOrBlank()) View.GONE else View.VISIBLE
+            view.findViewById<TextView>(R.id.tvCpCompleteInfoIcon).text = "✓"
+            view.findViewById<TextView>(R.id.tvCpCompleteInfoTitle).text = outcome
+            view.findViewById<TextView>(R.id.tvCpCompleteInfoSub).text = args.getString(ARG_OUTCOME_NOTE)
+        }
         view.findViewById<TextView>(R.id.btnCpCompleteBackHome).setOnClickListener {
             setFragmentResult(RESULT_KEY, bundleOf(KEY_DONE to true))
             dismissAllowingStateLoss()
@@ -47,5 +64,25 @@ class CpTripCompletedBottomSheet : BottomSheetDialogFragment() {
     companion object {
         const val RESULT_KEY = "cp_trip_completed_result"
         const val KEY_DONE = "done"
+
+        private const val ARG_TITLE = "arg_title"
+        private const val ARG_MESSAGE = "arg_message"
+        private const val ARG_OUTCOME_LABEL = "arg_outcome_label"
+        private const val ARG_OUTCOME_NOTE = "arg_outcome_note"
+
+        /** "Outcome Completed" (or "Outcome Saved" while waiting for GM approval). */
+        fun outcomeCompleted(outcomeLabel: String?, waitingForGmApproval: Boolean) =
+            CpTripCompletedBottomSheet().apply {
+                arguments = bundleOf(
+                    ARG_TITLE to if (waitingForGmApproval) "Outcome Saved" else "Outcome Completed",
+                    ARG_MESSAGE to if (waitingForGmApproval) {
+                        "The outcome is saved and waiting for GM approval."
+                    } else {
+                        "The outcome is recorded and this CP visit is complete."
+                    },
+                    ARG_OUTCOME_LABEL to outcomeLabel,
+                    ARG_OUTCOME_NOTE to if (waitingForGmApproval) "Waiting for GM approval" else "Outcome recorded",
+                )
+            }
     }
 }

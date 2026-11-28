@@ -90,12 +90,12 @@ class SiteVisitOverviewFragment : BottomSheetDialogFragment() {
     // Site; "Counselling" then opens the two outcomes (Booking / Booking
     // Follow Up). After Booking Follow Up the Site Incharge assigns a CP.
     private var isQrScannedIn: Boolean = false
-    // Start Counselling → red Stop Recording → Outcome (MMS-278).
+    // Start Counselling → Outcome (stops the recording) → Booking / Not
+    // Booking (MMS-278). No recording screen: it runs in the background.
     private var counsellingStartedOnServer: Boolean = false
     private var counsellingStoppedOnServer: Boolean = false
     private var counsellingStartedHere: Boolean = false
     private var outcomeChoicesOpen: Boolean = false
-    private var btnStopRecording: MaterialButton? = null
     private var btnOpenOutcome: MaterialButton? = null
     // AI outcome suggestion from the counselling transcript (MMS-278).
     private var tvAiSuggestion: TextView? = null
@@ -104,21 +104,6 @@ class SiteVisitOverviewFragment : BottomSheetDialogFragment() {
     private val micPermissionLauncher = registerForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
     ) { granted -> beginCounselling(micAllowed = granted) }
-    private val recordingTicker = object : Runnable {
-        override fun run() {
-            val button = btnStopRecording ?: return
-            val id = visitId ?: return
-            if (!MeetingAudioRecorder.isRecording(MeetingAudioRecorder.svKey(id))) return
-            val seconds = MeetingAudioRecorder.elapsedMs() / 1000
-            button.text = String.format(
-                Locale.US,
-                "Stop Recording  %02d:%02d",
-                seconds / 60,
-                seconds % 60,
-            )
-            button.postDelayed(this, 1000)
-        }
-    }
     private var svOutcome: String? = null
     private var svFollowUpCpId: String? = null
     private var svPickupAddress: String? = null
@@ -1332,24 +1317,11 @@ class SiteVisitOverviewFragment : BottomSheetDialogFragment() {
                 icon = ContextCompat.getDrawable(ctx, R.drawable.ic_chat_mic)
                 setOnClickListener { onStartCounsellingClicked() }
             }
-            btnStopRecording = MaterialButton(ctx).apply {
-                text = "Stop Recording"
-                isAllCaps = false
-                visibility = View.GONE
-                setTextColor(Color.WHITE)
-                backgroundTintList = android.content.res.ColorStateList.valueOf(Color.parseColor("#D92D20"))
-                icon = ContextCompat.getDrawable(ctx, R.drawable.ic_chat_stop)
-                iconTint = android.content.res.ColorStateList.valueOf(Color.WHITE)
-                setOnClickListener { onStopRecordingClicked() }
-            }
             btnOpenOutcome = MaterialButton(ctx).apply {
-                text = "Outcome"
+                text = OUTCOME_LABEL
                 isAllCaps = false
                 visibility = View.GONE
-                setOnClickListener {
-                    outcomeChoicesOpen = true
-                    applyCounsellingGate()
-                }
+                setOnClickListener { onOutcomeClicked() }
             }
             tvAiSuggestion = TextView(ctx).apply {
                 visibility = View.GONE
@@ -1358,9 +1330,8 @@ class SiteVisitOverviewFragment : BottomSheetDialogFragment() {
                 setPadding(dpPx(4), dpPx(2), dpPx(4), dpPx(8))
             }
             buttons.addView(btnStartCounselling, 0, fullWidth())
-            buttons.addView(btnStopRecording, 1, fullWidth())
-            buttons.addView(btnOpenOutcome, 2, fullWidth())
-            buttons.addView(tvAiSuggestion, 3, fullWidth())
+            buttons.addView(btnOpenOutcome, 1, fullWidth())
+            buttons.addView(tvAiSuggestion, 2, fullWidth())
         }
         val recordedParent = layoutOutcomeRecorded?.parent as? LinearLayout
         if (recordedParent != null && btnAssignFollowUpCp == null) {
@@ -1461,28 +1432,44 @@ class SiteVisitOverviewFragment : BottomSheetDialogFragment() {
         return LiveTranscriptStreamer.open(url, fetchUrl)
     }
 
-    /** Red Stop Recording: the recording uploads in the background, then Outcome opens. */
-    private fun onStopRecordingClicked() {
-        if (!isSiteInchargeHere()) {
-            toastSafe("The Site Incharge stops the recording on their phone.")
+    /**
+     * Outcome: while counselling is being recorded, the Site Incharge's tap
+     * stops the recording (it uploads in the background), then Booking /
+     * Not Booking show. If the stop can't be saved, Outcome stays to retry.
+     */
+    private fun onOutcomeClicked() {
+        val id = visitId?.takeIf { it.isNotBlank() } ?: return
+        if (counsellingStopped(id)) {
+            outcomeChoicesOpen = true
+            applyCounsellingGate()
             return
         }
-        val id = visitId?.takeIf { it.isNotBlank() } ?: return
+        if (!isSiteInchargeHere()) {
+            toastSafe("The Site Incharge taps Outcome on their phone to end the counselling.")
+            return
+        }
+        val button = btnOpenOutcome ?: return
+        if (!button.isEnabled) return
         finishSessionRecording(id)
-        btnStopRecording?.isEnabled = false
-        btnStopRecording?.text = "Saving…"
+        button.isEnabled = false
+        button.text = "Saving…"
         viewLifecycleOwner.lifecycleScope.launch {
             val saved = saveCounsellingStop(id)
             if (!isAdded) return@launch
-            btnStopRecording?.isEnabled = true
-            btnStopRecording?.text = "Stop Recording"
-            toastSafe(
-                if (saved) "Recording saved. Tap Outcome."
-                else "Couldn't save. Check the connection and tap Stop Recording again.",
-            )
+            btnOpenOutcome?.isEnabled = true
+            btnOpenOutcome?.text = OUTCOME_LABEL
+            if (saved) {
+                outcomeChoicesOpen = true
+            } else {
+                toastSafe("Couldn't save. Check the connection and tap Outcome again.")
+            }
             applyCounsellingGate()
         }
     }
+
+    /** The counselling recording is over: stopped on the server, none running here. */
+    private fun counsellingStopped(id: String): Boolean =
+        counsellingStoppedOnServer && !MeetingAudioRecorder.isRecording(MeetingAudioRecorder.svKey(id))
 
     /**
      * Fetches the AI suggestion every 5 s for up to ~3 min while the outcome
@@ -1560,9 +1547,9 @@ class SiteVisitOverviewFragment : BottomSheetDialogFragment() {
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value.toFloat(), resources.displayMetrics).toInt()
 
     /**
-     * After the QR scan: Start Counselling → red Stop Recording → Outcome →
-     * Booking / Booking Follow Up. Older SVs (no QR scan time) keep showing the
-     * two outcome buttons directly. Only two outcomes remain.
+     * After the QR scan: Start Counselling → Outcome (stops the recording) →
+     * Booking / Not Booking. The recording has no screen of its own. Older SVs
+     * (no QR scan time) keep showing the two outcome buttons directly.
      */
     private fun applyCounsellingGate() {
         val outcomeOpen = !isOutcomeLocked && (outcomeStatusEligible || isFleetOutcomePending)
@@ -1572,15 +1559,14 @@ class SiteVisitOverviewFragment : BottomSheetDialogFragment() {
         val stopped = counsellingStoppedOnServer && !recordingHere
         val newFlow = outcomeOpen && isQrScannedIn
         val showStart = newFlow && !started
-        val showStop = newFlow && started && !stopped
-        val showOutcome = newFlow && started && stopped && !outcomeChoicesOpen
         val showChoices = !newFlow || (started && stopped && outcomeChoicesOpen)
+        // While recording, Outcome is the only button (its tap stops it).
+        val showOutcome = newFlow && started && !showChoices
 
         btnStartCounselling?.visibility = if (showStart) View.VISIBLE else View.GONE
         btnStartCounselling?.alpha = if (isSiteInchargeHere()) 1f else 0.5f
-        btnStopRecording?.visibility = if (showStop) View.VISIBLE else View.GONE
-        btnStopRecording?.alpha = if (isSiteInchargeHere()) 1f else 0.5f
         btnOpenOutcome?.visibility = if (showOutcome) View.VISIBLE else View.GONE
+        btnOpenOutcome?.alpha = if (stopped || isSiteInchargeHere()) 1f else 0.5f
         val choices = if (showChoices) View.VISIBLE else View.GONE
         btnBooking?.visibility = choices
         btnPostponed?.visibility = choices
@@ -1592,9 +1578,6 @@ class SiteVisitOverviewFragment : BottomSheetDialogFragment() {
         val showAi = newFlow && started && stopped
         if (showAi) startAiSuggestionPolling() else tvAiSuggestion?.visibility = View.GONE
 
-        btnStopRecording?.removeCallbacks(recordingTicker)
-        if (showStop && recordingHere) btnStopRecording?.post(recordingTicker)
-        else if (showStop && btnStopRecording?.isEnabled == true) btnStopRecording?.text = "Stop Recording"
 
         // Same as tapping Start Counselling, only once, and only while that
         // button is showing for the Site Incharge.
@@ -2323,6 +2306,8 @@ class SiteVisitOverviewFragment : BottomSheetDialogFragment() {
     }
 
     companion object {
+        private const val OUTCOME_LABEL = "Outcome"
+
         /** Statuses from the client's arrival onward: a site visit can't be cancelled there. */
         private val SITE_VISIT_ON_SITE_OR_LATER = setOf(
             "on_site", "consulting", "on_counselling", "picked_from_site", "dropped",

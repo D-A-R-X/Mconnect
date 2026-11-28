@@ -555,10 +555,11 @@ interface GeoTrackApi {
         @Body body: SiteVisitQrScanRequest,
     ): SiteVisitQrScanResponse
 
+    /** QR scan → On Site (In Time), with the phone's GPS when it has one. */
     @POST("api/marketing/siteVisits/markOnCounselling")
     suspend fun markSiteVisitOnCounselling(
         @Header("Authorization") token: String,
-        @Body body: SiteVisitIdRequest,
+        @Body body: SiteVisitOnSiteRequest,
     ): GeoTrackResponse
 
     // ── SV & CP update flow (MMS-278) ──────────────────────────────
@@ -2136,6 +2137,14 @@ data class ConvertSiteVisitToBookingResponse(
 
 /** Single-id payload shared by every SV lifecycle transition route. */
 data class SiteVisitIdRequest(val id: String)
+
+/** QR scan → On Site. lat / lng / accuracyM are null when the phone had no GPS fix. */
+data class SiteVisitOnSiteRequest(
+    val id: String,
+    val lat: Double? = null,
+    val lng: Double? = null,
+    val accuracyM: Float? = null,
+)
 
 /**
  * MMS-278: AI outcome suggestion. `status`: disabled | waiting_for_audio |

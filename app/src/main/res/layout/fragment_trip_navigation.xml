@@ -1138,18 +1138,6 @@
                 android:textSize="14sp" />
         </LinearLayout>
 
-        <TextView
-            android:id="@+id/tvMeetingRecording"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginBottom="8dp"
-            android:fontFamily="@font/inter_semibold"
-            android:gravity="center"
-            android:text="● Recording  00:00:00"
-            android:textColor="#D92D20"
-            android:textSize="14sp"
-            android:visibility="gone" />
-
         <com.manjugroups.m_connect.ui.home.SwipeToConfirmButton
             android:id="@+id/swipeArrived"
             android:layout_width="match_parent"
