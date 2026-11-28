@@ -97,6 +97,12 @@ class SiteVisitOverviewFragment : BottomSheetDialogFragment() {
     private var counsellingStartedHere: Boolean = false
     private var outcomeChoicesOpen: Boolean = false
     private var btnOpenOutcome: MaterialButton? = null
+    // The outcome card waits for the visit to load: until then it shows
+    // "Loading…" instead of the list row's guess (greyed Booking / Not
+    // Booking / Postpone SV that then jumped to Start Counselling).
+    private var detailLoaded: Boolean = false
+    private var detailJob: kotlinx.coroutines.Job? = null
+    private var tvOutcomeLoading: TextView? = null
     // AI outcome suggestion from the counselling transcript (MMS-278).
     private var tvAiSuggestion: TextView? = null
     private var aiSuggestion: com.manjugroups.m_connect.network.SvAiSuggestion? = null
@@ -447,6 +453,7 @@ class SiteVisitOverviewFragment : BottomSheetDialogFragment() {
         wireBookingResult()
         applyNewFlowStepperLayout()
         installCounsellingAndAssignButtons()
+        installOutcomeLoadingRow()
         wireNewFlowResults()
         parentFragmentManager.setFragmentResultListener(
             PostponeSiteVisitBottomSheet.RESULT_KEY,
@@ -1634,16 +1641,74 @@ class SiteVisitOverviewFragment : BottomSheetDialogFragment() {
     }
 
     private fun loadEnrichedDetail(id: String) {
-        viewLifecycleOwner.lifecycleScope.launch {
-            try {
+        // One load at a time: a resume while the first load is still running
+        // (slow server) must not send the same request again.
+        if (detailJob?.isActive == true) return
+        if (!detailLoaded) showOutcomeLoading(failed = false)
+        detailJob = viewLifecycleOwner.lifecycleScope.launch {
+            val visit = try {
                 // Fetch enriched detail from Convex backend
                 val resp = geoApi.getCpVisitDetail(session.bearerToken, id)
-                if (!resp.success || resp.visit == null) return@launch
-                bindEnriched(resp.visit)
+                resp.visit?.takeIf { resp.success }
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
             } catch (_: Exception) {
-                // Keep pre-filled layout intact if network blip occurs
+                null
             }
+            if (visit == null) {
+                // Keep the loaded screen on a later refresh's network blip;
+                // on the first load offer a retry instead of a guessed screen.
+                if (!detailLoaded) showOutcomeLoading(failed = true)
+                return@launch
+            }
+            detailLoaded = true
+            try {
+                bindEnriched(visit)
+            } catch (_: Exception) {
+                // Keep what is bound so far.
+            }
+            setOutcomeRecordedMode(isOutcomeLocked)
+            applyCounsellingGate()
         }
+    }
+
+    /** "Loading…" row in the outcome card, shown until the visit loads. */
+    private fun installOutcomeLoadingRow() {
+        val ctx = context ?: return
+        val buttons = layoutOutcomeButtons ?: return
+        val parent = buttons.parent as? ViewGroup ?: return
+        if (tvOutcomeLoading != null) return
+        tvOutcomeLoading = TextView(ctx).apply {
+            text = "Loading…"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextColor(Color.parseColor("#667085"))
+            gravity = android.view.Gravity.CENTER
+            setPadding(dpPx(8), dpPx(18), dpPx(8), dpPx(18))
+        }
+        parent.addView(
+            tvOutcomeLoading,
+            parent.indexOfChild(buttons),
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ),
+        )
+        setOutcomeRecordedMode(isOutcomeLocked)
+    }
+
+    private fun showOutcomeLoading(failed: Boolean) {
+        val label = tvOutcomeLoading ?: return
+        if (failed) {
+            label.text = "Couldn't load this visit. Tap to try again."
+            label.setOnClickListener {
+                visitId?.takeIf { it.isNotBlank() }?.let(::loadEnrichedDetail)
+            }
+        } else {
+            label.text = "Loading…"
+            label.setOnClickListener(null)
+            label.isClickable = false
+        }
+        setOutcomeRecordedMode(isOutcomeLocked)
     }
 
     private fun refreshCallButtons() {
@@ -1668,7 +1733,9 @@ class SiteVisitOverviewFragment : BottomSheetDialogFragment() {
      * card instead of three greyed-out buttons that looked tappable.
      */
     private fun setOutcomeRecordedMode(recorded: Boolean) {
-        layoutOutcomeButtons?.visibility = if (recorded) View.GONE else View.VISIBLE
+        // Until the visit loads, "Loading…" stands in for the buttons.
+        layoutOutcomeButtons?.visibility = if (recorded || !detailLoaded) View.GONE else View.VISIBLE
+        tvOutcomeLoading?.visibility = if (!recorded && !detailLoaded) View.VISIBLE else View.GONE
         layoutOutcomeRecorded?.visibility = if (recorded) View.VISIBLE else View.GONE
         tvOutcomeSubtitle?.text = if (recorded) {
             "Outcome recorded for this site visit."
