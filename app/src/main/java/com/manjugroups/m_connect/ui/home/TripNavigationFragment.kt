@@ -4636,9 +4636,16 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
     // "Complete Trip" stops it (upload goes to WorkManager) → arrival photo →
     // OTP → outcome with the AI suggestion.
 
-    /** Client-meeting CPs record the meeting (New client, Follow-up, SV cum CP). */
+    /**
+     * Every CP type records the meeting once the staff confirms they met the
+     * client; it shows with its transcript on the web CP detail. The Joint CP
+     * reviewer doesn't meet the client, so only the outcome owner records.
+     * (The old "Record the meeting" fallback sheet and the AI outcome hint stay
+     * on the client-meeting types: MeetingAudioBottomSheet.cpTypeNeedsMeetingAudio.)
+     */
     private fun recordsMeetingOnTrip(): Boolean =
-        isCpVisit() && !isPureSiteVisit && MeetingAudioBottomSheet.cpTypeNeedsMeetingAudio(cpType)
+        isCpVisit() && !isPureSiteVisit &&
+            !(isJointCpWorkflow() && jointWorkflow?.actorRole == "reviewer")
 
     /** Swipe label before arrival: "Client Place Reached" when Complete Trip comes after the meeting. */
     private val arrivalSwipeLabel: String
