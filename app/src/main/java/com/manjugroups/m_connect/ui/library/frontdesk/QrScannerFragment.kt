@@ -37,7 +37,7 @@ import com.manjugroups.m_connect.network.CheckinInvitationRequest
 import com.manjugroups.m_connect.network.CheckoutInvitationRequest
 import com.manjugroups.m_connect.network.InvitationDetail
 import com.manjugroups.m_connect.network.GeoTrackApi
-import com.manjugroups.m_connect.network.SiteVisitIdRequest
+import com.manjugroups.m_connect.network.SiteVisitOnSiteRequest
 import com.manjugroups.m_connect.network.SiteVisitQrScanRequest
 import com.manjugroups.m_connect.network.userMessage
 import androidx.lifecycle.lifecycleScope
@@ -46,6 +46,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withContext
 import com.manjugroups.m_connect.BuildConfig
@@ -140,13 +141,21 @@ class QrScannerFragment : Fragment() {
                 result.getString(SiteVisitCounsellingConfirmBottomSheet.KEY_SITE_VISIT_ID)
                     ?.takeIf { it.isNotBlank() }
                     ?: return@setFragmentResultListener
-            markSiteVisitOnCounselling(
-                siteVisitId = siteVisitId,
-                leadTemperature =
-                    result.getString(SiteVisitCounsellingConfirmBottomSheet.KEY_LEAD_TEMPERATURE),
-                startRecording =
-                    result.getBoolean(SiteVisitCounsellingConfirmBottomSheet.KEY_START_RECORDING, false),
-            )
+            val leadTemperature =
+                result.getString(SiteVisitCounsellingConfirmBottomSheet.KEY_LEAD_TEMPERATURE)
+            val startRecording =
+                result.getBoolean(SiteVisitCounsellingConfirmBottomSheet.KEY_START_RECORDING, false)
+            if (result.getBoolean(SiteVisitCounsellingConfirmBottomSheet.KEY_ALREADY_ON_SITE, false)) {
+                // The scan already marked On Site: Start counselling just opens
+                // the SV page, which starts the recording.
+                openSiteVisitOutcome(siteVisitId, leadTemperature, autoStartCounselling = startRecording)
+            } else {
+                markSiteVisitOnCounselling(
+                    siteVisitId = siteVisitId,
+                    leadTemperature = leadTemperature,
+                    startRecording = startRecording,
+                )
+            }
         }
 
         // Ongoing visit + authorised viewer chose "Go to outcome page": counselling
@@ -515,6 +524,13 @@ class QrScannerFragment : Fragment() {
                     openSiteVisitOutcome(visit._id, visit.lead?.temperature)
                     return@launch
                 }
+                val canStartCounselling = visit.canStartCounselling ||
+                    (scanAuthorized && canStartNow)
+                // The scan itself marks the client On Site (In Time + where the
+                // phone is). If that fails, the sheet's button still does it.
+                val onSiteMarkedAt =
+                    if (canStartCounselling) markOnSiteAtScan(visit._id) else null
+                if (_binding == null) return@launch
                 SiteVisitCounsellingConfirmBottomSheet.newInstance(
                     siteVisitId = visit._id,
                     projectName = projectName,
@@ -534,13 +550,13 @@ class QrScannerFragment : Fragment() {
                     visitStatus = visit.status,
                     outcome = visit.outcome,
                     outcomeNotes = visit.notes,
-                    canStartCounselling = visit.canStartCounselling ||
-                        (scanAuthorized && canStartNow),
+                    canStartCounselling = canStartCounselling,
                     canRecordOutcome = visit.canRecordOutcome ||
                         (scanAuthorized && canRecordNow),
                     // The Site Incharge's tap also starts counselling + recording.
                     startsRecording = !myStaffId.isNullOrBlank() &&
                         myStaffId == visit.inchargeStaff?.id,
+                    onSiteMarkedAt = onSiteMarkedAt,
                 ).showOnce(parentFragmentManager, "SiteVisitCounsellingConfirmBottomSheet")
             } catch (error: Exception) {
                 if (_binding == null) return@launch
@@ -616,10 +632,12 @@ class QrScannerFragment : Fragment() {
         startRecording: Boolean = false,
     ) {
         viewLifecycleOwner.lifecycleScope.launch {
+            val location = scanLocationOrNull()
+            if (_binding == null) return@launch
             val outcome = runCatching {
                 geoTrackApi.markSiteVisitOnCounselling(
                     session.bearerToken,
-                    SiteVisitIdRequest(siteVisitId),
+                    location.toOnSiteRequest(siteVisitId),
                 )
             }
             if (_binding == null) return@launch
@@ -627,7 +645,7 @@ class QrScannerFragment : Fragment() {
             if (response?.success == true) {
                 // MMS-278: anyone may scan. For the Site Incharge the same tap
                 // starts counselling: the SV page starts the recording itself.
-                toastSafe(if (startRecording) "Client is On Site. Recording starts." else "Client is On Site")
+                toastSafe("Client is On Site")
                 openSiteVisitOutcome(siteVisitId, leadTemperature, autoStartCounselling = startRecording)
             } else {
                 // Counselling did NOT start (route missing, not authorised, or an
@@ -643,6 +661,64 @@ class QrScannerFragment : Fragment() {
                 toastSafe(msg, Toast.LENGTH_LONG)
                 resumeScanning()
             }
+        }
+    }
+
+    /**
+     * QR scan → On Site with the phone's GPS. Returns when it was marked, or
+     * null if the server refused it / the network failed (the sheet's button
+     * then marks it, as before).
+     */
+    private suspend fun markOnSiteAtScan(siteVisitId: String): Long? {
+        val location = scanLocationOrNull()
+        if (_binding == null) return null
+        val response = runCatching {
+            geoTrackApi.markSiteVisitOnCounselling(
+                session.bearerToken,
+                location.toOnSiteRequest(siteVisitId),
+            )
+        }.getOrNull()
+        return if (response?.success == true) System.currentTimeMillis() else null
+    }
+
+    private fun android.location.Location?.toOnSiteRequest(siteVisitId: String) =
+        SiteVisitOnSiteRequest(
+            id = siteVisitId,
+            lat = this?.latitude,
+            lng = this?.longitude,
+            accuracyM = this?.takeIf { it.hasAccuracy() }?.accuracy,
+        )
+
+    /**
+     * Where the phone is now, for the On Site mark. Never blocks the scan for
+     * long: a fresh fix for up to ~5 s, else a recent last-known point, else
+     * null (On Site is still marked, just without a location).
+     */
+    @android.annotation.SuppressLint("MissingPermission")
+    private suspend fun scanLocationOrNull(): android.location.Location? {
+        val ctx = context ?: return null
+        val allowed = listOf(
+            Manifest.permission.ACCESS_FINE_LOCATION,
+            Manifest.permission.ACCESS_COARSE_LOCATION,
+        ).any { ContextCompat.checkSelfPermission(ctx, it) == PackageManager.PERMISSION_GRANTED }
+        if (!allowed) return null
+        return try {
+            val client = com.google.android.gms.location.LocationServices
+                .getFusedLocationProviderClient(ctx)
+            val request = com.google.android.gms.location.CurrentLocationRequest.Builder()
+                .setPriority(com.google.android.gms.location.Priority.PRIORITY_HIGH_ACCURACY)
+                .setMaxUpdateAgeMillis(SCAN_LOCATION_MAX_AGE_MS)
+                .setDurationMillis(SCAN_LOCATION_WAIT_MS)
+                .build()
+            val token = com.google.android.gms.tasks.CancellationTokenSource()
+            val fresh = kotlinx.coroutines.withTimeoutOrNull(SCAN_LOCATION_WAIT_MS + 1_000L) {
+                client.getCurrentLocation(request, token.token).await()
+            }
+            if (fresh == null) token.cancel()
+            fresh ?: runCatching { client.lastLocation.await() }.getOrNull()
+                ?.takeIf { System.currentTimeMillis() - it.time <= SCAN_LOCATION_LAST_KNOWN_MAX_AGE_MS }
+        } catch (_: Exception) {
+            null
         }
     }
 
@@ -1239,6 +1315,11 @@ class QrScannerFragment : Fragment() {
     companion object {
         private const val SV_SCAN_TIMEOUT_MS = 10_000L
         private const val SV_SCAN_RETRY_DELAY_MS = 400L
+        // GPS for the On Site mark: wait up to 5 s for a fix no older than
+        // 30 s; else use a last-known point no older than 5 min.
+        private const val SCAN_LOCATION_WAIT_MS = 5_000L
+        private const val SCAN_LOCATION_MAX_AGE_MS = 30_000L
+        private const val SCAN_LOCATION_LAST_KNOWN_MAX_AGE_MS = 5 * 60_000L
         private const val ARG_SITE_VISIT_ID = "arg_site_visit_id"
 
         /**
