@@ -51,7 +51,7 @@ class CpTripCompletedBottomSheet : BottomSheetDialogFragment() {
             val outcome = args.getString(ARG_OUTCOME_LABEL)
             view.findViewById<View>(R.id.layoutCpCompleteInfo).visibility =
                 if (outcome.isNullOrBlank()) View.GONE else View.VISIBLE
-            view.findViewById<TextView>(R.id.tvCpCompleteInfoIcon).text = "✓"
+            view.findViewById<TextView>(R.id.tvCpCompleteInfoIcon).text = args.getString(ARG_ICON) ?: "✓"
             view.findViewById<TextView>(R.id.tvCpCompleteInfoTitle).text = outcome
             view.findViewById<TextView>(R.id.tvCpCompleteInfoSub).text = args.getString(ARG_OUTCOME_NOTE)
         }
@@ -69,6 +69,21 @@ class CpTripCompletedBottomSheet : BottomSheetDialogFragment() {
         private const val ARG_MESSAGE = "arg_message"
         private const val ARG_OUTCOME_LABEL = "arg_outcome_label"
         private const val ARG_OUTCOME_NOTE = "arg_outcome_note"
+        private const val ARG_ICON = "arg_icon"
+
+        /**
+         * Client not met on a Same Area SV's CP: the SV is not cancelled; the GM
+         * confirms it or sends the CP back to the staff.
+         */
+        fun clientNotMetWaitingForGm() = CpTripCompletedBottomSheet().apply {
+            arguments = bundleOf(
+                ARG_TITLE to "Sent to GM",
+                ARG_MESSAGE to "You marked that you did not see the client. The GM will confirm the site visit or send this CP back to you.",
+                ARG_OUTCOME_LABEL to "Client not seen",
+                ARG_OUTCOME_NOTE to "Waiting for GM approval",
+                ARG_ICON to "!",
+            )
+        }
 
         /** "Outcome Completed" (or "Outcome Saved" while waiting for GM approval). */
         fun outcomeCompleted(outcomeLabel: String?, waitingForGmApproval: Boolean) =

@@ -389,17 +389,30 @@ class CpApprovalQueueFragment : Fragment() {
             ).apply { topMargin = dp(8) }
         })
 
-        val distance = item.distanceMeters?.let { m ->
+        val distance = item.distanceMeters?.takeUnless { item.isClientNotMetSv }?.let { m ->
             "${formatDistance(m)} out of geofence"
         }
         val place = listOfNotNull(item.placeName, distance).joinToString(" · ")
-        val evidence = listOfNotNull(
-            place.takeIf { it.isNotBlank() }?.let { "Location" to it },
-            item.outcome?.takeIf { it.isNotBlank() }
-                ?.let { "Outcome" to friendlyCpType(it) },
-            item.staffRemark?.takeIf { it.isNotBlank() }
-                ?.let { "Staff reason" to it },
-        )
+        // Client not met on a Same Area SV's CP: the GM confirms the SV or sends it back.
+        val svDate = listOfNotNull(item.svScheduledDate, item.svScheduledTime)
+            .joinToString(" ").takeIf { it.isNotBlank() }
+        val evidence = if (item.isClientNotMetSv) {
+            listOfNotNull(
+                "Waiting for" to "Confirm the SV (client not met)",
+                svDate?.let { "SV on" to it },
+                place.takeIf { it.isNotBlank() }?.let { "Location" to it },
+                (item.notes ?: item.staffRemark)?.takeIf { it.isNotBlank() }
+                    ?.let { "Staff reason" to it },
+            )
+        } else {
+            listOfNotNull(
+                place.takeIf { it.isNotBlank() }?.let { "Location" to it },
+                item.outcome?.takeIf { it.isNotBlank() }
+                    ?.let { "Outcome" to friendlyCpType(it) },
+                item.staffRemark?.takeIf { it.isNotBlank() }
+                    ?.let { "Staff reason" to it },
+            )
+        }
         // Proof photo on the left, the location / outcome / reason box on the
         // right, side by side; either one alone takes the full width.
         val photoUrl = item.photoUrl?.takeIf { it.isNotBlank() }
@@ -506,7 +519,7 @@ class CpApprovalQueueFragment : Fragment() {
             setPadding(0, dp(12), 0, 0)
         }
         lateinit var rejectButton: TextView
-        rejectButton = actionButton("Reject", "#B42318", "#FEE4E2") {
+        rejectButton = actionButton(if (item.isClientNotMetSv) "Send back" else "Reject", "#B42318", "#FEE4E2") {
             promptReject(item, rejectButton)
         }.also {
             (it.layoutParams as LinearLayout.LayoutParams).apply {
@@ -515,7 +528,7 @@ class CpApprovalQueueFragment : Fragment() {
         }
         actions.addView(rejectButton)
         lateinit var approveButton: TextView
-        approveButton = actionButton("Approve", "#FFFFFF", "#169B2F") {
+        approveButton = actionButton(if (item.isClientNotMetSv) "Confirm SV" else "Approve", "#FFFFFF", "#169B2F") {
             approve(item, approveButton)
         }.also {
             (it.layoutParams as LinearLayout.LayoutParams).weight = 1f
@@ -615,7 +628,7 @@ class CpApprovalQueueFragment : Fragment() {
             if (!isAdded) return@launch
             val resp = result.getOrNull()
             if (resp?.success == true) {
-                Floater.success("Approved")
+                Floater.success(if (item.isClientNotMetSv) "SV confirmed" else "Approved")
                 notifyChanged()
                 load()
             } else {
@@ -653,12 +666,19 @@ class CpApprovalQueueFragment : Fragment() {
             setPadding(dp(20), dp(8), dp(20), 0)
             addView(input)
         }
+        val sendBack = item.isClientNotMetSv
         AlertDialog.Builder(requireContext())
-            .setTitle("Reject & reassign")
-            .setMessage("This reopens the visit for ${item.staffName ?: "the staff"} with your remark.")
+            .setTitle(if (sendBack) "Send back to the field staff" else "Reject & reassign")
+            .setMessage(
+                if (sendBack) {
+                    "This reopens the CP for ${item.staffName ?: "the staff"} to meet the client. The SV stays waiting for confirmation."
+                } else {
+                    "This reopens the visit for ${item.staffName ?: "the staff"} with your remark."
+                },
+            )
             .setView(wrap)
             .setNegativeButton("Cancel", null)
-            .setPositiveButton("Reject") { _, _ ->
+            .setPositiveButton(if (sendBack) "Send back" else "Reject") { _, _ ->
                 val remark = input.text?.toString()?.trim().orEmpty()
                 if (remark.isEmpty()) {
                     Toast.makeText(
@@ -689,7 +709,7 @@ class CpApprovalQueueFragment : Fragment() {
             if (!isAdded) return@launch
             val resp = result.getOrNull()
             if (resp?.success == true) {
-                Floater.success("Rejected & reassigned")
+                Floater.success(if (item.isClientNotMetSv) "Sent back to the field staff" else "Rejected & reassigned")
                 notifyChanged()
                 load()
             } else {

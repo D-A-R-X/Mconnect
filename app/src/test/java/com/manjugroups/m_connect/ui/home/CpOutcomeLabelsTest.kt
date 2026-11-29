@@ -1,7 +1,10 @@
 package com.manjugroups.m_connect.ui.home
 
+import com.manjugroups.m_connect.network.CpApprovalItem
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CpOutcomeLabelsTest {
@@ -36,5 +39,13 @@ class CpOutcomeLabelsTest {
         assertEquals("Some new outcome", cpOutcomeCompletedLabel("some_new_outcome", svFixed = false))
         assertNull(cpOutcomeCompletedLabel(null, svFixed = false))
         assertNull(cpOutcomeCompletedLabel("  ", svFixed = false))
+    }
+
+    @Test
+    fun `a client-not-met Same Area SV approval reads as Confirm SV, others stay Approve`() {
+        assertTrue(CpApprovalItem(id = "cp1", reason = "client_not_met_sv").isClientNotMetSv)
+        assertFalse(CpApprovalItem(id = "cp2", reason = "out_of_geofence").isClientNotMetSv)
+        // Older backends send no reason: the normal Approve / Reject card.
+        assertFalse(CpApprovalItem(id = "cp3").isClientNotMetSv)
     }
 }
