@@ -5035,6 +5035,12 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
                         pendingCpRevisit = null
                         navigateUp()
                     }
+                } else if (cpStatus == "pending_gm_approval" && showClientNotSeenCompletion) {
+                    // Client not met on a Same Area SV's CP: the SV isn't
+                    // cancelled; the GM confirms it or sends the CP back.
+                    showClientNotSeenCompletion = false
+                    CpTripCompletedBottomSheet.clientNotMetWaitingForGm()
+                        .showOnce(parentFragmentManager, "cp_not_met_waiting_for_gm")
                 } else if (cpStatus == "pending_gm_approval") {
                     showClientNotSeenCompletion = false
                     if (outcomeLabel != null) {

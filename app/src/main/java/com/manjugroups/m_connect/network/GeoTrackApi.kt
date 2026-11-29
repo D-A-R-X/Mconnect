@@ -1484,6 +1484,11 @@ data class CpApprovalsResponse(
 
 data class CpApprovalItem(
     val id: String,
+    // Why it waits: "out_of_geofence", or "client_not_met_sv" (client not met
+    // on a Same Area SV's CP: the GM confirms the SV or sends the CP back).
+    val reason: String? = null,
+    val svScheduledDate: String? = null,
+    val svScheduledTime: String? = null,
     val outcome: String? = null,
     val notes: String? = null,
     val cpType: String? = null,
@@ -1517,7 +1522,10 @@ data class CpApprovalItem(
     val arrivalLng: Double? = null,
     val placeLat: Double? = null,
     val placeLng: Double? = null,
-)
+) {
+    /** Client not met on a Same Area SV's CP: approve = Confirm SV, reject = Send back. */
+    val isClientNotMetSv: Boolean get() = reason == "client_not_met_sv"
+}
 
 data class CpApprovalRouteResponse(
     val success: Boolean = false,
