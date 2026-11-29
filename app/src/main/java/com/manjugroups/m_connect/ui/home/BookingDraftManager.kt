@@ -30,6 +30,7 @@ import kotlinx.coroutines.withContext
  *   - "cp:<cpVisitId>"     when the form is converting a CP visit
  *   - "sv:<siteVisitId>"   when converting a Site Visit
  *   - "standalone:<staffId>" for the Bookings + button on home
+ *   - "standalone:<staffId>:plot:<unitId>" for a booking opened on a layout map plot
  *
  * The mobile owns the JSON blob shape — the backend just stores it as
  * an opaque string. That lets us add/remove form fields without
@@ -196,9 +197,12 @@ class BookingDraftManager(
             cpVisitId: String?,
             siteVisitId: String?,
             staffId: String?,
+            standalonePlotId: String? = null,
         ): String = when {
             !cpVisitId.isNullOrBlank() -> "cp:$cpVisitId"
             !siteVisitId.isNullOrBlank() -> "sv:$siteVisitId"
+            // Booking opened on a plot from the layout map: one draft per plot.
+            !standalonePlotId.isNullOrBlank() -> "standalone:${staffId ?: "anon"}:plot:$standalonePlotId"
             else -> "standalone:${staffId ?: "anon"}"
         }
     }

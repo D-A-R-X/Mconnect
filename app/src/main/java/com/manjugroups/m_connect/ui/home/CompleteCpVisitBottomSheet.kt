@@ -46,6 +46,7 @@ import com.manjugroups.m_connect.network.CpVisitDetail
 import com.manjugroups.m_connect.network.CreateBookingRequest
 import com.manjugroups.m_connect.network.GeoTrackApi
 import com.manjugroups.m_connect.network.InventoryUnit
+import com.manjugroups.m_connect.network.LoanBank
 import com.manjugroups.m_connect.network.MarkClientMetRequest
 import com.manjugroups.m_connect.network.MarketingProject
 import com.manjugroups.m_connect.ui.hr.CalendarRangePickerSheet
@@ -659,6 +660,14 @@ class CompleteCpVisitBottomSheet : BottomSheetDialogFragment() {
     private var lblPayLoanAmount: TextView? = null
     private var rowPayLoanAmount: View? = null
     private var etPayLoanAmount: EditText? = null
+    // Loan customer (B) bank + branch (web parity).
+    private var lblPayLoanBank: TextView? = null
+    private var rowPayLoanBank: View? = null
+    private var tvPayLoanBank: TextView? = null
+    private var lblPayLoanBranch: TextView? = null
+    private var rowPayLoanBranch: View? = null
+    private var tvPayLoanBranch: TextView? = null
+    private var loanBanksCache: List<LoanBank> = emptyList()
     private var tvPayMinimumAdvance: TextView? = null
     private var groupPayDigitalProof: View? = null
     private var etPayTransactionId: EditText? = null
@@ -1409,11 +1418,18 @@ class CompleteCpVisitBottomSheet : BottomSheetDialogFragment() {
                 id = unitId,
                 projectId = projectId,
                 unitNumber = arguments?.getString(ARG_STANDALONE_UNIT_NUMBER),
+                unitType = arguments?.getString(ARG_STANDALONE_UNIT_TYPE),
                 status = "available",
             )
             tvBookPlot?.text = bookingUnit?.unitNumber ?: "Selected plot"
+            bookingPropertyType(arguments?.getString(ARG_STANDALONE_UNIT_TYPE))
+                ?.let { tvBookProperty?.text = it }
             loadBookingPlotPrefill(force = true)
         }
+        prefillBookingClientFromMap(
+            arguments?.getString(ARG_STANDALONE_CUSTOMER_PHONE),
+            arguments?.getString(ARG_STANDALONE_CUSTOMER_NAME),
+        )
         activeOutcome = Outcome.BOOKING
         outcomeChosen = true
         renderState()
@@ -1717,6 +1733,12 @@ class CompleteCpVisitBottomSheet : BottomSheetDialogFragment() {
         lblPayLoanAmount = view.findViewById(R.id.lblPayLoanAmount)
         rowPayLoanAmount = view.findViewById(R.id.rowPayLoanAmount)
         etPayLoanAmount = view.findViewById(R.id.etPayLoanAmount)
+        lblPayLoanBank = view.findViewById(R.id.lblPayLoanBank)
+        rowPayLoanBank = view.findViewById(R.id.rowPayLoanBank)
+        tvPayLoanBank = view.findViewById(R.id.tvPayLoanBank)
+        lblPayLoanBranch = view.findViewById(R.id.lblPayLoanBranch)
+        rowPayLoanBranch = view.findViewById(R.id.rowPayLoanBranch)
+        tvPayLoanBranch = view.findViewById(R.id.tvPayLoanBranch)
         tvPayMinimumAdvance = view.findViewById(R.id.tvPayMinimumAdvance)
 
         cardClientPayableSummary = view.findViewById(R.id.cardClientPayableSummary)
@@ -2159,7 +2181,13 @@ class CompleteCpVisitBottomSheet : BottomSheetDialogFragment() {
             ) { tvBookSource?.text = it }
         }
         view?.findViewById<View>(R.id.rowBookDate)?.setOnClickListener {
-            pickDate(tvBookDate) {
+            // Web parity: today back to 7 days; super admins may go further back.
+            val now = System.currentTimeMillis()
+            pickDate(
+                tvBookDate,
+                maxDateMillis = now,
+                minDateMillis = if (canBackdateBookingFreely()) null else now - BOOKING_DATE_BACK_DAYS * DAY_MILLIS,
+            ) {
                 loadBookingPlotPrefill(force = true)
                 // The payment windows are anchored to the booking date —
                 // snap any now-out-of-window scheduled dates back in.
@@ -2240,6 +2268,8 @@ class CompleteCpVisitBottomSheet : BottomSheetDialogFragment() {
             recomputeBookingFinanceDerivedFields()
             scheduleDraftPushIfActive()
         }
+        rowPayLoanBank?.setOnClickListener { pickLoanBank() }
+        rowPayLoanBranch?.setOnClickListener { pickLoanBranch() }
         view?.findViewById<View>(R.id.rowPayPaymentMode)?.setOnClickListener {
             // Customer Payment Category — matches the web Booking
             // form's A/B/C union exactly. Selecting "B - Loan
@@ -2925,6 +2955,127 @@ class CompleteCpVisitBottomSheet : BottomSheetDialogFragment() {
         lookupAndPrefillClientByPhone(digits)
     }
 
+    /**
+     * Layout map booking (web parity): the customer typed on the plot or the
+     * hold's customer fills the mobile and name, then the usual phone lookup
+     * fills the rest. Never overwrites what the staff already typed.
+     */
+    private fun prefillBookingClientFromMap(phone: String?, name: String?) {
+        if (!name.isNullOrBlank() && etFormName?.text?.toString()?.trim().isNullOrEmpty()) {
+            etFormName?.setText(name.trim())
+        }
+        val digits = bookingMobileNumber(phone) ?: return
+        if (!etClientMobile?.text?.toString()?.trim().isNullOrEmpty()) return
+        lastLookedUpBookingPhone = digits
+        tvFormPhone?.text = digits
+        etClientMobile?.setText(digits)
+        lookupAndPrefillClientByPhone(digits)
+    }
+
+    private fun bookingPropertyType(raw: String?): String? = BookingLayoutRules.propertyType(raw)
+
+    /** Server rule (bookings.create): no future date; older than 7 days only for super admins. */
+    private fun canBackdateBookingFreely(): Boolean =
+        session.isAdmin || (session.role ?: "").trim().equals("super-admin", ignoreCase = true)
+
+    private fun bookingDateError(): String? {
+        if (textOrNull(tvBookType?.text) == "INTERNAL EXCHANGE") return null
+        val format = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        val oldest = if (canBackdateBookingFreely()) null else format.format(
+            Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, -BOOKING_DATE_BACK_DAYS.toInt()) }.time,
+        )
+        return BookingLayoutRules.bookingDateError(
+            dateIso = dateTextForApi(tvBookDate?.text),
+            todayIso = format.format(Calendar.getInstance().time),
+            oldestAllowedIso = oldest,
+        )
+    }
+
+    /** Loan customer (B) bank: the web form's list, or type a new one. */
+    private fun pickLoanBank() {
+        if (!isAdded) return
+        viewLifecycleOwner.lifecycleScope.launch {
+            if (loanBanksCache.isEmpty()) {
+                loanBanksCache = runCatching { api.getLoanBanks(session.bearerToken) }
+                    .getOrNull()?.takeIf { it.success }?.banks.orEmpty()
+            }
+            if (!isAdded) return@launch
+            val options = loanBanksCache.map { bank ->
+                SearchableOption(
+                    item = bank.bankName,
+                    title = bank.bankName,
+                    subtitle = bank.branches.take(4).joinToString(", ").takeIf { it.isNotBlank() },
+                )
+            } + SearchableOption(item = TYPE_OWN_VALUE, title = "Other (type the bank name)")
+            SearchableSelectionDialog.show(
+                context = requireContext(),
+                title = "Select bank",
+                options = options,
+                emptyMessage = "No banks found",
+            ) { picked ->
+                if (picked == TYPE_OWN_VALUE) {
+                    promptLoanText("Bank name", tvPayLoanBank?.text?.toString()) { setLoanBank(it) }
+                } else {
+                    setLoanBank(picked)
+                }
+            }
+        }
+    }
+
+    private fun setLoanBank(name: String) {
+        if (tvPayLoanBank?.text?.toString() != name) tvPayLoanBranch?.text = ""
+        tvPayLoanBank?.text = name
+        scheduleDraftPushIfActive()
+    }
+
+    private fun pickLoanBranch() {
+        if (!isAdded) return
+        viewLifecycleOwner.lifecycleScope.launch {
+            // A bank restored from a draft may be shown before the list loaded.
+            if (loanBanksCache.isEmpty()) {
+                loanBanksCache = runCatching { api.getLoanBanks(session.bearerToken) }
+                    .getOrNull()?.takeIf { it.success }?.banks.orEmpty()
+            }
+            if (!isAdded) return@launch
+            val bank = textOrNull(tvPayLoanBank?.text)
+            val branches = loanBanksCache.firstOrNull { it.bankName == bank }?.branches.orEmpty()
+            val options = branches.distinct().map { SearchableOption(item = it, title = it) } +
+                SearchableOption(item = TYPE_OWN_VALUE, title = "Other (type the branch)")
+            SearchableSelectionDialog.show(
+                context = requireContext(),
+                title = "Select branch",
+                options = options,
+                emptyMessage = "No branches found",
+            ) { picked ->
+                if (picked == TYPE_OWN_VALUE) {
+                    promptLoanText("Bank branch", tvPayLoanBranch?.text?.toString()) {
+                        tvPayLoanBranch?.text = it
+                        scheduleDraftPushIfActive()
+                    }
+                } else {
+                    tvPayLoanBranch?.text = picked
+                    scheduleDraftPushIfActive()
+                }
+            }
+        }
+    }
+
+    private fun promptLoanText(title: String, current: String?, onDone: (String) -> Unit) {
+        val ctx = context ?: return
+        val input = EditText(ctx).apply {
+            setText(current.orEmpty())
+            setSingleLine()
+        }
+        androidx.appcompat.app.AlertDialog.Builder(ctx)
+            .setTitle(title)
+            .setView(input)
+            .setPositiveButton("OK") { _, _ ->
+                input.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let(onDone)
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
     private fun switchBookingSub(sub: BookingSub) {
         bookingSub = sub
         if (!isStandaloneBookingMode && sub == BookingSub.CLIENT && bookingStep != BookingStep.CLIENT_FORM) {
@@ -3156,6 +3307,10 @@ class CompleteCpVisitBottomSheet : BottomSheetDialogFragment() {
             val name = etFormName?.text?.toString().orEmpty().trim()
             if (name.isEmpty()) {
                 showError("Client name is required (Client Details tab)")
+                return
+            }
+            bookingDateError()?.let {
+                showError(it)
                 return
             }
             if (staffSaveAs == SaveAs.CONFIRMED) {
@@ -3774,6 +3929,8 @@ class CompleteCpVisitBottomSheet : BottomSheetDialogFragment() {
             "etChargeOfferValidity" to et(etChargeOfferValidity),
             // Payment
             "tvPayPaymentMode" to tv(tvPayPaymentMode),
+            "tvPayLoanBank" to tv(tvPayLoanBank),
+            "tvPayLoanBranch" to tv(tvPayLoanBranch),
             "tvPayPlan" to tv(tvPayPlan),
             "etPayRegCharges" to et(etPayRegCharges),
             "etPayGstAmount" to et(etPayGstAmount),
@@ -3927,6 +4084,8 @@ class CompleteCpVisitBottomSheet : BottomSheetDialogFragment() {
             et(etChargePromoValue, "etChargePromoValue")
             et(etChargeOfferValidity, "etChargeOfferValidity")
             tv(tvPayPaymentMode, "tvPayPaymentMode")
+            tv(tvPayLoanBank, "tvPayLoanBank")
+            tv(tvPayLoanBranch, "tvPayLoanBranch")
             tv(tvPayPlan, "tvPayPlan")
             // Re-derive the plan state from the restored label so windows
             // and the request payload stay in sync with what's displayed.
@@ -4136,6 +4295,10 @@ class CompleteCpVisitBottomSheet : BottomSheetDialogFragment() {
             cpVisitId = arguments?.getString(ARG_CP_VISIT_ID),
             siteVisitId = arguments?.getString(ARG_SITE_VISIT_ID),
             staffId = session.staffId,
+            // A booking opened on a plot (layout map) keeps its own draft, so
+            // an older "+" draft for another plot never mixes in.
+            standalonePlotId = arguments?.getString(ARG_STANDALONE_UNIT_ID)
+                ?.takeIf { isStandaloneBookingMode },
         )
 
     private fun scheduleDraftPushIfActive() {
@@ -4276,7 +4439,8 @@ class CompleteCpVisitBottomSheet : BottomSheetDialogFragment() {
             tvFormTitle, tvFormDob, tvFormAnniversary, tvFormNationality,
             tvProfProfession, tvProfDepartment, tvBookType, tvBookSource, tvBookProject,
             tvBookPlot, tvBookProperty, tvBookMode, tvChargePromoTnc,
-            tvPayPaymentMode, tvPayInstrumentDate, tvPayAllotDate, tvPay2Date, tvPay3Date,
+            tvPayPaymentMode, tvPayLoanBank, tvPayLoanBranch,
+            tvPayInstrumentDate, tvPayAllotDate, tvPay2Date, tvPay3Date,
             tvPay4Date, tvPayPrefReg, tvStaffAvp, tvStaffGm, tvStaffSm,
             tvStaffBdo, tvStaffTelecaller, tvStaffDocPrep,
         ).forEach { it?.text = "" }
@@ -4355,8 +4519,14 @@ class CompleteCpVisitBottomSheet : BottomSheetDialogFragment() {
         val vis = if (isLoanCustomer) View.VISIBLE else View.GONE
         lblPayLoanAmount?.visibility = vis
         rowPayLoanAmount?.visibility = vis
+        lblPayLoanBank?.visibility = vis
+        rowPayLoanBank?.visibility = vis
+        lblPayLoanBranch?.visibility = vis
+        rowPayLoanBranch?.visibility = vis
         if (!isLoanCustomer) {
             etPayLoanAmount?.text?.clear()
+            tvPayLoanBank?.text = ""
+            tvPayLoanBranch?.text = ""
         }
     }
 
@@ -4604,6 +4774,10 @@ class CompleteCpVisitBottomSheet : BottomSheetDialogFragment() {
             items.map { unit ->
                 val title = unit.unitNumber ?: unit.id
                 val subtitle = listOfNotNull(
+                    if (unit.heldByMe == true) {
+                        listOfNotNull("Held by you", unit.holdCustomerName?.takeIf { it.isNotBlank() })
+                            .joinToString(" · ")
+                    } else null,
                     unit.unitType,
                     unit.facing?.let { "Facing $it" },
                     unit.area?.takeIf { it.isFinite() }?.let { "${it.toInt()} sqft" },
@@ -4635,6 +4809,11 @@ class CompleteCpVisitBottomSheet : BottomSheetDialogFragment() {
                 }
                 bookingUnit = unit
                 tvBookPlot?.text = unit.unitNumber ?: unit.id
+                bookingPropertyType(unit.plotType)?.let { tvBookProperty?.text = it }
+                    ?: bookingPropertyType(unit.unitType)?.let { tvBookProperty?.text = it }
+                if (unit.heldByMe == true) {
+                    prefillBookingClientFromMap(unit.holdCustomerPhone, unit.holdCustomerName)
+                }
                 loadBookingPlotPrefill(force = true)
             } catch (e: Exception) {
                 Log.e("BookingPlot", "Crash in plot onSelected callback", e)
@@ -4643,9 +4822,11 @@ class CompleteCpVisitBottomSheet : BottomSheetDialogFragment() {
         }
     }
 
+    // Web parity: free plots plus the plots this staff holds on the layout map.
     private fun isAvailableForBooking(unit: InventoryUnit): Boolean =
         unit.status?.trim()?.equals("available", ignoreCase = true) == true ||
-            unit.rawStatus?.trim()?.equals("available", ignoreCase = true) == true
+            unit.rawStatus?.trim()?.equals("available", ignoreCase = true) == true ||
+            unit.heldByMe == true
 
     private fun loadBookingPlotPrefill(force: Boolean = false) {
         val unit = bookingUnit ?: return
@@ -6352,6 +6533,12 @@ class CompleteCpVisitBottomSheet : BottomSheetDialogFragment() {
             loanAmountRequested = if (parseCustomerPaymentCategory(tvPayPaymentMode?.text) == "B")
                 numberOrNull(etPayLoanAmount?.text)
             else null,
+            loanBankName = if (parseCustomerPaymentCategory(tvPayPaymentMode?.text) == "B")
+                textOrNull(tvPayLoanBank?.text)
+            else null,
+            loanBankBranch = if (parseCustomerPaymentCategory(tvPayPaymentMode?.text) == "B")
+                textOrNull(tvPayLoanBranch?.text)
+            else null,
             paymentPlan = payPlan,
             freePayment = payPlan == "Flexi",
             allotmentDueAmount = numberOrNull(etPayAllotDue?.text),
@@ -6407,6 +6594,8 @@ class CompleteCpVisitBottomSheet : BottomSheetDialogFragment() {
         requireText("Mobile Number", textOrNull(tvFormPhone?.text) ?: textOrNull(etClientMobile?.text))
         requireText("Title", tvFormTitle?.text)
         requireText("Client Name", etFormName?.text)
+        // Web parity: the client photo is required to send for approval.
+        if (clientImageStorageId.isNullOrBlank()) missing += "Client Photo"
         requireText("Father / Spouse Name", etFormFather?.text)
         requireText("Date of Birth", tvFormDob?.text)
         requireText("Alternate Numbers", etFormAltNumber?.text)
@@ -6503,6 +6692,7 @@ class CompleteCpVisitBottomSheet : BottomSheetDialogFragment() {
         }
         if (parseCustomerPaymentCategory(tvPayPaymentMode?.text) == "B") {
             requirePositive("Bank Loan Amount", etPayLoanAmount?.text)
+            requireText("Bank Name", tvPayLoanBank?.text)
         }
 
         requireText("Payment Plan", tvPayPlan?.text)
@@ -7733,6 +7923,13 @@ class CompleteCpVisitBottomSheet : BottomSheetDialogFragment() {
         private const val ARG_STANDALONE_PROJECT_NAME = "arg_standalone_project_name"
         private const val ARG_STANDALONE_UNIT_ID = "arg_standalone_unit_id"
         private const val ARG_STANDALONE_UNIT_NUMBER = "arg_standalone_unit_number"
+        private const val ARG_STANDALONE_UNIT_TYPE = "arg_standalone_unit_type"
+        private const val ARG_STANDALONE_CUSTOMER_PHONE = "arg_standalone_customer_phone"
+        private const val ARG_STANDALONE_CUSTOMER_NAME = "arg_standalone_customer_name"
+        private const val BOOKING_DATE_BACK_DAYS = 7L
+        /** Picker row that opens "type your own" (bank / branch). */
+        private const val TYPE_OWN_VALUE = "__type_own__"
+        private const val DAY_MILLIS = 86_400_000L
 
         private const val OUTCOME_BOOKING = "converted_to_booking"
         private const val OUTCOME_SITE_VISIT = "converted_to_site_visit"
@@ -7819,6 +8016,11 @@ class CompleteCpVisitBottomSheet : BottomSheetDialogFragment() {
             projectName: String? = null,
             unitId: String? = null,
             unitNumber: String? = null,
+            // Layout map "Book this plot" (web parity): the plot's type and
+            // the customer typed on the plot or the hold's customer.
+            unitType: String? = null,
+            customerPhone: String? = null,
+            customerName: String? = null,
         ): CompleteCpVisitBottomSheet =
             CompleteCpVisitBottomSheet().apply {
                 arguments = Bundle().apply {
@@ -7827,6 +8029,9 @@ class CompleteCpVisitBottomSheet : BottomSheetDialogFragment() {
                     projectName?.let { putString(ARG_STANDALONE_PROJECT_NAME, it) }
                     unitId?.let { putString(ARG_STANDALONE_UNIT_ID, it) }
                     unitNumber?.let { putString(ARG_STANDALONE_UNIT_NUMBER, it) }
+                    unitType?.takeIf { it.isNotBlank() }?.let { putString(ARG_STANDALONE_UNIT_TYPE, it) }
+                    customerPhone?.takeIf { it.isNotBlank() }?.let { putString(ARG_STANDALONE_CUSTOMER_PHONE, it) }
+                    customerName?.takeIf { it.isNotBlank() }?.let { putString(ARG_STANDALONE_CUSTOMER_NAME, it) }
                 }
             }
     }

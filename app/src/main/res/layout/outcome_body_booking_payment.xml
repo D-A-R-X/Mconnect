@@ -154,6 +154,37 @@
             android:inputType="numberDecimal" />
     </LinearLayout>
 
+    <!-- Loan bank + branch (web parity), shown with the loan amount for
+         "B - Loan Customer". Bank Name is required to send for approval. -->
+    <TextView
+        android:id="@+id/lblPayLoanBank"
+        style="@style/OutcomeFieldLabel"
+        android:layout_marginTop="14dp"
+        android:text="Bank Name *"
+        android:visibility="gone" />
+    <LinearLayout
+        android:id="@+id/rowPayLoanBank"
+        style="@style/OutcomeFieldPillClickable"
+        android:visibility="gone">
+        <ImageView style="@style/OutcomeFieldIcon" android:src="@drawable/ic_outcome_doc" />
+        <TextView android:id="@+id/tvPayLoanBank" style="@style/OutcomeFieldValue" android:hint="Select bank" />
+        <ImageView style="@style/OutcomeFieldChevron" />
+    </LinearLayout>
+    <TextView
+        android:id="@+id/lblPayLoanBranch"
+        style="@style/OutcomeFieldLabel"
+        android:layout_marginTop="14dp"
+        android:text="Bank Address / Branch"
+        android:visibility="gone" />
+    <LinearLayout
+        android:id="@+id/rowPayLoanBranch"
+        style="@style/OutcomeFieldPillClickable"
+        android:visibility="gone">
+        <ImageView style="@style/OutcomeFieldIcon" android:src="@drawable/ic_outcome_doc" />
+        <TextView android:id="@+id/tvPayLoanBranch" style="@style/OutcomeFieldValue" android:hint="Select or enter branch" />
+        <ImageView style="@style/OutcomeFieldChevron" />
+    </LinearLayout>
+
     <!-- Client Payable Summary Card (iOS Parity) -->
     <LinearLayout
         android:id="@+id/cardClientPayableSummary"
