@@ -1441,6 +1441,12 @@ interface ApiService {
         @Body body: BookingRejectRequest,
     ): BookingActionResponse
 
+    /** Loan customer (B) banks and branches, the web booking form's list. */
+    @GET("api/bookings/loan-banks")
+    suspend fun getLoanBanks(
+        @Header("Authorization") token: String,
+    ): LoanBanksResponse
+
     @GET("api/bookings/plot-prefill")
     suspend fun getBookingPlotPrefill(
         @Header("Authorization") token: String,
@@ -4029,6 +4035,23 @@ data class InventoryUnit(
     val customerName: String? = null,
     val layoutId: String? = null,
     val layoutCoordinates: InventoryLayoutCoordinates? = null,
+    val plotType: String? = null,
+    // Layout map hold placed by this staff (server marks only the caller's
+    // own holds): bookable by them, for the customer it was held for.
+    val heldByMe: Boolean? = null,
+    val holdCustomerPhone: String? = null,
+    val holdCustomerName: String? = null,
+)
+
+data class LoanBank(
+    val bankName: String,
+    val branches: List<String> = emptyList(),
+)
+
+data class LoanBanksResponse(
+    val success: Boolean,
+    val banks: List<LoanBank> = emptyList(),
+    val error: String? = null,
 )
 
 data class InventoryUnitsResponse(
@@ -4218,6 +4241,9 @@ data class CreateBookingRequest(
     // Customer); otherwise null. Server uses this to derive the
     // Cash (Balance) computed value on the booking detail view.
     val loanAmountRequested: Double? = null,
+    // Loan customer (B): the bank the loan comes from (web parity).
+    val loanBankName: String? = null,
+    val loanBankBranch: String? = null,
     // "Regular" | "Flexi" | "Special" — the Balance Payment Schedule plan
     // (Special only offered when the project has specialPaymentEnabled).
     val paymentPlan: String? = null,

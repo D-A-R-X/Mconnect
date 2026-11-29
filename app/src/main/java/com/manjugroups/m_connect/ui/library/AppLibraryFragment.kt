@@ -530,6 +530,10 @@ class AppLibraryFragment : Fragment() {
         bindIamEntry(
             row = binding.itemMarketingLayoutMaps,
             allowed = hasAny(listOf(
+                // The web's own Layout Maps permission, and booking staff
+                // (they book from the map).
+                "marketing.layoutMaps.view",
+                "marketing.bookings.create",
                 "marketing.dashboard.view",
                 "marketing.dashboard.viewAll",
                 "marketing.bookings.viewOwn",

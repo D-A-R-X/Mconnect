@@ -122,13 +122,17 @@ class LayoutMapFragment : Fragment() {
             if (message.optString("type") != "book") return
             val plotNo = message.optString("plotNo")
             if (plotNo.isBlank()) return
+            // The customer typed on the plot (or the hold's customer), like the
+            // web's /marketing/bookings/new?phone=&clientName= link.
+            val customerPhone = message.optString("customerPhone").takeIf { it.isNotBlank() }
+            val customerName = message.optString("customerName").takeIf { it.isNotBlank() }
             // Called on a WebView thread; fragments are touched on the main thread.
-            _binding?.root?.post { if (isAdded) bookPlot(plotNo) }
+            _binding?.root?.post { if (isAdded) bookPlot(plotNo, customerPhone, customerName) }
         }
     }
 
     /** The map knows a plot by its number; the booking form needs that plot's unit row. */
-    private fun bookPlot(plotNo: String) {
+    private fun bookPlot(plotNo: String, customerPhone: String?, customerName: String?) {
         // Same normalisation the map uses, so "A-12" and "a 12" are one plot.
         fun key(s: String?) = s.orEmpty().uppercase().replace(Regex("[\\s\\-_]+"), "")
         val session = SessionManager(requireContext())
@@ -137,8 +141,18 @@ class LayoutMapFragment : Fragment() {
                 ?.units?.firstOrNull { key(it.unitNumber) == key(plotNo) }
             if (!isAdded) return@launch
             if (unit == null) return@launch toastSafe("Plot $plotNo is not set up for booking yet")
+            // Booking your own hold starts from the customer it was held for.
+            val ownHold = unit.heldByMe == true
             CompleteCpVisitBottomSheet
-                .forStandaloneBooking(projectId, projectName, unit.id, unit.unitNumber ?: plotNo)
+                .forStandaloneBooking(
+                    projectId = projectId,
+                    projectName = projectName,
+                    unitId = unit.id,
+                    unitNumber = unit.unitNumber ?: plotNo,
+                    unitType = unit.unitType,
+                    customerPhone = customerPhone ?: unit.holdCustomerPhone?.takeIf { ownHold },
+                    customerName = customerName ?: unit.holdCustomerName?.takeIf { ownHold },
+                )
                 .showOnce(parentFragmentManager, "layout_map_booking")
         }
     }
