@@ -1,0 +1,362 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- AX-235: the customer from a My Work row (web My Work lead pane, read from
+     core leads/getPhoneTimeline): header, round Call button, AI brief,
+     details and the call history. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="?attr/colorSurfacePrimary"
+    android:orientation="vertical">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="52dp"
+        android:gravity="center_vertical"
+        android:paddingHorizontal="20dp">
+
+        <com.manjugroups.m_connect.ui.common.BackButton
+            android:id="@+id/btnWorkLeadBack"
+            android:layout_width="32dp"
+            android:layout_height="32dp" />
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="12dp"
+            android:layout_weight="1"
+            android:fontFamily="@font/inter_bold"
+            android:text="Customer"
+            android:textColor="?attr/colorForegroundPrimary"
+            android:textSize="18sp" />
+    </LinearLayout>
+
+    <com.google.android.material.tabs.TabLayout
+        android:id="@+id/workLeadSections"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:minHeight="48dp"
+        android:background="?attr/colorSurfacePrimary"
+        android:visibility="gone"
+        app:tabMode="scrollable"
+        app:tabGravity="start"
+        app:tabTextAppearance="@style/TextAppearance.Mconnect.Label"
+        app:tabIndicatorColor="?attr/colorAccentPrimary"
+        app:tabSelectedTextColor="?attr/colorAccentPrimary"
+        app:tabTextColor="?attr/colorForegroundSecondary" />
+
+    <androidx.swiperefreshlayout.widget.SwipeRefreshLayout
+        android:id="@+id/swipeWorkLead"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1">
+
+        <androidx.core.widget.NestedScrollView
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:fillViewport="true">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:paddingHorizontal="16dp"
+                android:paddingBottom="32dp">
+
+                <!-- Header -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:background="@drawable/bg_home_trip_card"
+                    android:gravity="center_horizontal"
+                    android:orientation="vertical"
+                    android:padding="20dp">
+
+                    <TextView
+                        android:id="@+id/tvWorkLeadAvatar"
+                        android:layout_width="64dp"
+                        android:layout_height="64dp"
+                        android:background="@drawable/bg_in_call_avatar"
+                        android:fontFamily="@font/inter_bold"
+                        android:gravity="center"
+                        android:importantForAccessibility="no"
+                        android:textColor="?attr/colorForegroundInverse"
+                        android:textSize="26sp"
+                        tools:text="T" />
+
+                    <TextView
+                        android:id="@+id/tvWorkLeadName"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="12dp"
+                        android:gravity="center"
+                        android:textAppearance="@style/TextAppearance.Mconnect.HeadingLg"
+                        android:textColor="?attr/colorForegroundPrimary"
+                        tools:text="Test Customer" />
+
+                    <TextView
+                        android:id="@+id/tvWorkLeadOrg"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:gravity="center"
+                        android:textAppearance="@style/TextAppearance.Mconnect.BodySmall"
+                        android:textColor="?attr/colorForegroundSecondary"
+                        tools:text="Sample Clinic · Clinic" />
+
+                    <TextView
+                        android:id="@+id/tvWorkLeadCode"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:fontFamily="@font/geist_mono"
+                        android:gravity="center"
+                        android:textColor="?attr/colorForegroundMuted"
+                        android:textSize="13sp"
+                        tools:text="XXXXXXXXXX · 90••••0000" />
+
+                    <com.google.android.material.chip.ChipGroup
+                        android:id="@+id/workLeadChips"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:visibility="gone"
+                        app:chipSpacingHorizontal="6dp"
+                        app:chipSpacingVertical="6dp" />
+
+                    <!-- Round actions, WhatsApp style. -->
+                    <LinearLayout
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="18dp"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <LinearLayout
+                            android:id="@+id/workLeadCallBlock"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:gravity="center_horizontal"
+                            android:orientation="vertical">
+
+                            <ImageButton
+                                android:id="@+id/btnWorkLeadCall"
+                                style="@style/DialerRoundButton"
+                                android:background="@drawable/bg_call_round_success"
+                                android:contentDescription="Call"
+                                android:src="@drawable/ic_dialer_call"
+                                android:tint="?attr/colorForegroundInverse" />
+
+                            <TextView
+                                style="@style/DialerRoundCaption"
+                                android:text="Call" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:id="@+id/workLeadOutcomeBlock"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="20dp"
+                            android:gravity="center_horizontal"
+                            android:orientation="vertical"
+                            android:visibility="gone"
+                            tools:visibility="visible">
+
+                            <com.google.android.material.button.MaterialButton
+                                android:id="@+id/btnWorkLeadOutcome"
+                                style="@style/Widget.Mconnect.Button.Medium"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="Save outcome"
+                                app:icon="@drawable/ic_dialer_outcome" />
+                        </LinearLayout>
+                    </LinearLayout>
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/workLeadSkeleton"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:visibility="gone" />
+
+                <TextView
+                    android:id="@+id/tvWorkLeadError"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="@dimen/field_gap"
+                    android:background="@drawable/bg_badge_warning"
+                    android:gravity="center"
+                    android:paddingHorizontal="12dp"
+                    android:paddingVertical="8dp"
+                    android:textAppearance="@style/TextAppearance.Mconnect.LabelSmall"
+                    android:textColor="?attr/colorWarning"
+                    android:visibility="gone" />
+
+                <LinearLayout
+                    android:id="@+id/workLeadReviewBanner"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:background="@drawable/bg_home_trip_card"
+                    android:orientation="vertical"
+                    android:padding="16dp"
+                    android:visibility="gone">
+                    <TextView android:id="@+id/tvWorkLeadReviewTitle"
+                        android:layout_width="match_parent" android:layout_height="wrap_content"
+                        android:textAppearance="@style/TextAppearance.Mconnect.Label"
+                        android:textColor="?attr/colorForegroundPrimary" />
+                    <TextView android:id="@+id/tvWorkLeadReviewDescription"
+                        android:layout_width="match_parent" android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:textAppearance="@style/TextAppearance.Mconnect.BodySmall"
+                        android:textColor="?attr/colorForegroundSecondary" />
+                </LinearLayout>
+
+                <!-- AI brief -->
+                <LinearLayout
+                    android:id="@+id/workLeadAiCard"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:background="@drawable/bg_home_trip_card"
+                    android:orientation="vertical"
+                    android:padding="16dp"
+                    android:visibility="gone"
+                    tools:visibility="visible">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="AI brief"
+                        android:textAppearance="@style/TextAppearance.Mconnect.Label"
+                        android:textColor="?attr/colorForegroundPrimary" />
+
+                    <TextView
+                        android:id="@+id/tvWorkLeadAiSummary"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:lineSpacingExtra="3dp"
+                        android:textAppearance="@style/TextAppearance.Mconnect.BodySmall"
+                        android:textColor="?attr/colorForegroundSecondary" />
+
+                    <TextView
+                        android:id="@+id/tvWorkLeadAiAction"
+                        android:layout_width="wrap_content"
+                        android:layout_height="@dimen/work_chip_height"
+                        android:layout_marginTop="10dp"
+                        android:background="@drawable/bg_badge_info"
+                        android:fontFamily="@font/inter_semibold"
+                        android:gravity="center"
+                        android:includeFontPadding="false"
+                        android:paddingHorizontal="8dp"
+                        android:textColor="?attr/colorInfo"
+                        android:textSize="11sp"
+                        android:visibility="gone" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/workLeadProfile"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:background="@drawable/bg_home_trip_card"
+                    android:orientation="vertical"
+                    android:padding="16dp"
+                    android:visibility="gone">
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="Profile"
+                        android:textAppearance="@style/TextAppearance.Mconnect.Label"
+                        android:textColor="?attr/colorForegroundPrimary" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:text="Saved staff details and available suggestions"
+                        android:textAppearance="@style/TextAppearance.Mconnect.BodySmall"
+                        android:textColor="?attr/colorForegroundSecondary" />
+
+                    <LinearLayout
+                        android:id="@+id/workLeadProfileFields"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:orientation="vertical" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/editWorkLeadProfile"
+                        style="@style/Widget.Mconnect.Button.Secondary.Medium"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="12dp"
+                        android:text="Edit profile"
+                        android:visibility="gone" />
+
+                    <TextView
+                        android:id="@+id/profileAccessNotice"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:text="Profile editing isn't available to this account."
+                        android:textAppearance="@style/TextAppearance.Mconnect.BodySmall"
+                        android:textColor="?attr/colorForegroundSecondary"
+                        android:visibility="gone" />
+                </LinearLayout>
+
+                <!-- Details: label / value rows built in code. -->
+                <LinearLayout
+                    android:id="@+id/workLeadDetails"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:background="@drawable/bg_home_trip_card"
+                    android:orientation="vertical"
+                    android:paddingHorizontal="16dp"
+                    android:paddingVertical="8dp"
+                    android:visibility="gone"
+                    tools:visibility="visible" />
+
+                <TextView
+                    android:id="@+id/tvWorkLeadCallsTitle"
+                    style="@style/DialerSectionTitle"
+                    android:visibility="gone"
+                    tools:text="Calls · 4"
+                    tools:visibility="visible" />
+
+                <LinearLayout
+                    android:id="@+id/workLeadCalls"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical" />
+
+                <LinearLayout
+                    android:id="@+id/workLeadHistory"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:visibility="gone">
+                    <LinearLayout android:id="@+id/workLeadHistoryCalls"
+                        android:layout_width="match_parent" android:layout_height="wrap_content"
+                        android:orientation="vertical" />
+                    <LinearLayout android:id="@+id/workLeadHistoryVisits"
+                        android:layout_width="match_parent" android:layout_height="wrap_content"
+                        android:orientation="vertical" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/workLeadVerification"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:orientation="vertical"
+                    android:visibility="gone" />
+            </LinearLayout>
+        </androidx.core.widget.NestedScrollView>
+    </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
+</LinearLayout>

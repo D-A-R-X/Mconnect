@@ -1,0 +1,122 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- AX-235: My Work progress card (web mission counters + status strip). -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_marginTop="10dp"
+    android:background="@drawable/bg_home_trip_card"
+    android:orientation="vertical"
+    android:padding="@dimen/work_card_padding">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/tvWorkProgressTitle"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:textAppearance="@style/TextAppearance.Mconnect.Label"
+            android:textColor="?attr/colorForegroundSecondary"
+            tools:text="Today's progress" />
+
+        <TextView
+            android:id="@+id/tvWorkProgressUrgent"
+            android:layout_width="wrap_content"
+            android:layout_height="@dimen/work_chip_height"
+            android:background="@drawable/bg_badge_error"
+            android:fontFamily="@font/inter_semibold"
+            android:gravity="center"
+            android:includeFontPadding="false"
+            android:paddingHorizontal="8dp"
+            android:textColor="?attr/colorError"
+            android:textSize="11sp"
+            android:visibility="gone"
+            tools:text="4 urgent"
+            tools:visibility="visible" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/tvWorkProgressDone"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:fontFamily="@font/inter_bold"
+        android:includeFontPadding="false"
+        android:textColor="?attr/colorForegroundPrimary"
+        android:textSize="20sp"
+        tools:text="10 of 42 done" />
+
+    <com.google.android.material.progressindicator.LinearProgressIndicator
+        android:id="@+id/workProgressBar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="10dp"
+        android:max="100"
+        app:indicatorColor="?attr/colorButtonPrimary"
+        app:trackColor="?attr/colorSurfaceTertiary"
+        app:trackCornerRadius="3dp"
+        app:trackThickness="6dp" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/tvWorkStatToCall"
+            style="@style/MyWorkStat"
+            tools:text="20\nTo call" />
+
+        <TextView
+            android:id="@+id/tvWorkStatFollowups"
+            style="@style/MyWorkStat"
+            tools:text="14\nFollow-ups due" />
+
+        <TextView
+            android:id="@+id/tvWorkStatReview"
+            style="@style/MyWorkStat"
+            tools:text="12\nReview pending" />
+    </LinearLayout>
+
+    <!-- AX-243: today's calls and follow-ups (dashboard/overview). -->
+    <LinearLayout
+        android:id="@+id/workDayRow"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:visibility="gone"
+        tools:visibility="visible">
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:layout_marginTop="12dp"
+            android:background="?attr/colorBorderLight" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/tvWorkDayCalls"
+                style="@style/MyWorkStat" />
+
+            <TextView
+                android:id="@+id/tvWorkDayAnswered"
+                style="@style/MyWorkStat" />
+
+            <TextView
+                android:id="@+id/tvWorkDayOverdue"
+                style="@style/MyWorkStat" />
+        </LinearLayout>
+    </LinearLayout>
+</LinearLayout>

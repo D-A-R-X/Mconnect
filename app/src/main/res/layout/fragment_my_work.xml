@@ -1,0 +1,332 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- AX-235: My Work (web /telecaller My Work). Header with the date range and
+     Filters; search; stage tabs with counts; work-type pills; the queue
+     (progress card first). An "On a call" bar returns to the call screen. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="?attr/colorSurfacePrimary">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="56dp"
+        android:gravity="center_vertical"
+        android:paddingStart="20dp"
+        android:paddingEnd="12dp">
+
+        <com.manjugroups.m_connect.ui.common.BackButton
+            android:id="@+id/btnMyWorkBack"
+            android:layout_width="32dp"
+            android:layout_height="32dp" />
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="12dp"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:fontFamily="@font/inter_bold"
+                android:includeFontPadding="false"
+                android:text="My Work"
+                android:textColor="?attr/colorForegroundPrimary"
+                android:textSize="18sp" />
+
+            <TextView
+                android:id="@+id/tvMyWorkRange"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:includeFontPadding="false"
+                android:textAppearance="@style/TextAppearance.Mconnect.LabelSmall"
+                android:textColor="?attr/colorForegroundMuted"
+                tools:text="Today · 57 items" />
+        </LinearLayout>
+
+        <!-- AX-241: the Calls list (recordings, AI review). -->
+        <ImageButton
+            android:id="@+id/btnMyWorkCalls"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="Calls"
+            android:padding="12dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_dialer_history"
+            android:tint="?attr/colorForegroundPrimary" />
+
+        <!-- Opens the filters sheet; the count shows non-default filters. -->
+        <FrameLayout
+            android:id="@+id/btnMyWorkFilters"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="Filters">
+
+            <ImageView
+                android:layout_width="24dp"
+                android:layout_height="24dp"
+                android:layout_gravity="center"
+                android:importantForAccessibility="no"
+                android:src="@drawable/ic_dialer_filter"
+                app:tint="?attr/colorForegroundPrimary" />
+
+            <TextView
+                android:id="@+id/tvMyWorkFilterCount"
+                android:layout_width="16dp"
+                android:layout_height="16dp"
+                android:layout_gravity="top|end"
+                android:layout_marginTop="8dp"
+                android:layout_marginEnd="6dp"
+                android:background="@drawable/bg_call_round_danger"
+                android:fontFamily="@font/inter_bold"
+                android:gravity="center"
+                android:includeFontPadding="false"
+                android:textColor="?attr/colorForegroundInverse"
+                android:textSize="10sp"
+                android:visibility="gone"
+                tools:text="2"
+                tools:visibility="visible" />
+        </FrameLayout>
+    </LinearLayout>
+
+    <!-- Airix-only "App users" queue; MMS keeps it hidden. -->
+    <Button
+        android:id="@+id/btnMyWorkAppUsers"
+        style="@style/Widget.Mconnect.Button.Secondary.Compact"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:visibility="gone"
+        android:text="App users to call" />
+
+    <!-- Live call: tap to go back to the call screen. -->
+    <LinearLayout
+        android:id="@+id/myWorkActiveCall"
+        android:layout_width="match_parent"
+        android:layout_height="44dp"
+        android:background="?attr/colorSuccess"
+        android:foreground="?attr/selectableItemBackground"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="20dp"
+        android:visibility="gone"
+        tools:visibility="visible">
+
+        <ImageView
+            android:layout_width="18dp"
+            android:layout_height="18dp"
+            android:importantForAccessibility="no"
+            android:src="@drawable/ic_dialer_call"
+            app:tint="?attr/colorForegroundInverse" />
+
+        <TextView
+            android:id="@+id/tvMyWorkActiveCall"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="10dp"
+            android:layout_weight="1"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:textAppearance="@style/TextAppearance.Mconnect.Label"
+            android:textColor="?attr/colorForegroundInverse"
+            tools:text="On a call with Test Customer" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Return"
+            android:textAppearance="@style/TextAppearance.Mconnect.Label"
+            android:textColor="?attr/colorForegroundInverse" />
+    </LinearLayout>
+
+    <!-- AX-243: auto-dial (only for staff the web enabled). -->
+    <LinearLayout
+        android:id="@+id/myWorkAutoDial"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginHorizontal="16dp"
+        android:layout_marginTop="8dp"
+        android:background="@drawable/bg_home_trip_card"
+        android:gravity="center_vertical"
+        android:minHeight="56dp"
+        android:orientation="horizontal"
+        android:paddingStart="14dp"
+        android:paddingEnd="8dp"
+        android:visibility="gone"
+        tools:visibility="visible">
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Auto-dial"
+                android:textAppearance="@style/TextAppearance.Mconnect.Label"
+                android:textColor="?attr/colorForegroundPrimary" />
+
+            <TextView
+                android:id="@+id/tvMyWorkAutoDialStatus"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:textAppearance="@style/TextAppearance.Mconnect.LabelSmall"
+                android:textColor="?attr/colorForegroundMuted"
+                tools:text="Next call in 5 s" />
+        </LinearLayout>
+
+        <com.google.android.material.switchmaterial.SwitchMaterial
+            android:id="@+id/switchMyWorkAutoDial"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:contentDescription="Auto-dial"
+            app:useMaterialThemeColors="true" />
+    </LinearLayout>
+
+    <com.manjugroups.m_connect.ui.common.MconnectSearchBar
+        android:id="@+id/etMyWorkSearch"
+        android:importantForAutofill="no"
+        android:layout_width="match_parent"
+        android:layout_height="@dimen/search_bar_height"
+        android:layout_marginHorizontal="16dp"
+        android:layout_marginTop="8dp"
+        app:msb_hint="Search name, phone or lead code" />
+
+    <!-- AX-276: one chip per active sheet filter; x clears that filter. Hidden with no filters. -->
+    <HorizontalScrollView
+        android:id="@+id/myWorkActiveFiltersScroll"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:clipToPadding="false"
+        android:paddingHorizontal="16dp"
+        android:scrollbars="none"
+        android:visibility="gone">
+
+        <com.google.android.material.chip.ChipGroup
+            android:id="@+id/myWorkActiveFilters"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            app:chipSpacingHorizontal="@dimen/field_gap"
+            app:singleLine="true" />
+    </HorizontalScrollView>
+
+    <LinearLayout
+        android:id="@+id/myWorkTabsBlock"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical">
+
+        <com.manjugroups.m_connect.ui.common.FilterTabsView
+            android:id="@+id/myWorkQueues"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:paddingHorizontal="16dp" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/tvMyWorkNotice"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginHorizontal="16dp"
+        android:layout_marginTop="@dimen/field_gap"
+        android:background="@drawable/bg_badge_warning"
+        android:gravity="center"
+        android:paddingHorizontal="12dp"
+        android:paddingVertical="6dp"
+        android:textAppearance="@style/TextAppearance.Mconnect.LabelSmall"
+        android:textColor="?attr/colorWarning"
+        android:visibility="gone"
+        tools:text="Showing saved work · couldn't refresh"
+        tools:visibility="visible" />
+
+    <androidx.swiperefreshlayout.widget.SwipeRefreshLayout
+        android:id="@+id/swipeMyWork"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1">
+
+        <FrameLayout
+            android:layout_width="match_parent"
+            android:layout_height="match_parent">
+
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/myWorkList"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:clipToPadding="false"
+                android:paddingHorizontal="16dp"
+                android:paddingTop="2dp"
+                android:paddingBottom="96dp" />
+
+            <LinearLayout
+                android:id="@+id/myWorkSkeleton"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:paddingHorizontal="16dp"
+                android:visibility="gone" />
+
+            <androidx.core.widget.NestedScrollView
+                android:id="@+id/myWorkEmptyScroll"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:fillViewport="true"
+                android:visibility="gone">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:paddingHorizontal="16dp">
+
+                    <com.manjugroups.m_connect.ui.common.EmptyStateView
+                        android:id="@+id/myWorkEmpty"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="40dp"
+                        app:es_description="New calls, follow-ups and reviews will show up here."
+                        app:es_image="@drawable/ic_home_empty_trips"
+                        app:es_title="Nothing to call" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnMyWorkRetry"
+                        style="@style/Widget.Mconnect.Button.Secondary"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_gravity="center_horizontal"
+                        android:layout_marginTop="12dp"
+                        android:text="Try again"
+                        android:visibility="gone" />
+                </LinearLayout>
+            </androidx.core.widget.NestedScrollView>
+        </FrameLayout>
+    </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
+    <LinearLayout
+        android:id="@+id/myWorkStages"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:minHeight="72dp"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:background="?attr/colorSurfacePrimary"
+        android:elevation="4dp"
+        android:paddingTop="4dp"
+        android:paddingBottom="4dp" />
+    </LinearLayout>
+    <com.google.android.material.floatingactionbutton.FloatingActionButton
+        android:id="@+id/myWorkKeypadFab" android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:layout_gravity="bottom|end" android:layout_margin="20dp" android:layout_marginBottom="92dp"
+        android:src="@drawable/ic_dialer_dialpad" android:contentDescription="Open keypad"
+        app:backgroundTint="?attr/colorAccentPrimary" app:tint="?attr/colorForegroundInverse" />
+</FrameLayout>

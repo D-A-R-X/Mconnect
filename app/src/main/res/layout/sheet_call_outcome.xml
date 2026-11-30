@@ -1,0 +1,361 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- AX-237: call outcome sheet (web My Work outcome console). Pick a result,
+     fill its few fields, Save. Aivida's hidden flows (SV / CP / Booking)
+     never show. -->
+<androidx.core.widget.NestedScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="?attr/colorSurfacePrimary">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingHorizontal="@dimen/screen_padding_horizontal"
+        android:paddingTop="20dp"
+        android:paddingBottom="24dp">
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Call outcome"
+            android:textAppearance="@style/TextAppearance.Mconnect.HeadingLg"
+            android:textColor="?attr/colorForegroundPrimary" />
+
+        <TextView
+            android:id="@+id/tvOutcomeCustomer"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:textAppearance="@style/TextAppearance.Mconnect.BodySmall"
+            android:textColor="?attr/colorForegroundSecondary"
+            tools:text="Test Customer" />
+
+        <TextView
+            android:id="@+id/tvOutcomeAiLock"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/bg_badge_info"
+            android:paddingHorizontal="12dp"
+            android:paddingVertical="8dp"
+            android:text="Analysis is still running. Outcome actions will unlock automatically when the review is ready."
+            android:textAppearance="@style/TextAppearance.Mconnect.LabelSmall"
+            android:textColor="?attr/colorInfo"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/tvOutcomeAi"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/bg_badge_info"
+            android:paddingHorizontal="10dp"
+            android:paddingVertical="5dp"
+            android:textAppearance="@style/TextAppearance.Mconnect.LabelSmall"
+            android:textColor="?attr/colorInfo"
+            android:visibility="gone"
+            tools:text="AI suggests Follow-up · 82%"
+            tools:visibility="visible" />
+
+        <TextView
+            style="@style/DialerSectionTitle"
+            android:text="What happened?" />
+
+        <com.google.android.material.chip.ChipGroup
+            android:id="@+id/outcomeFlows"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            app:chipSpacingHorizontal="8dp"
+            app:chipSpacingVertical="4dp" />
+
+        <TextView
+            android:id="@+id/tvOutcomeHint"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:textAppearance="@style/TextAppearance.Mconnect.LabelSmall"
+            android:textColor="?attr/colorForegroundMuted"
+            android:visibility="gone" />
+
+        <!-- Follow-up: day, a free time, priority. -->
+        <LinearLayout
+            android:id="@+id/outcomeFollowUpBlock"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:visibility="gone"
+            tools:visibility="visible">
+
+            <TextView
+                style="@style/DialerSectionTitle"
+                android:text="Call back on" />
+
+            <TextView
+                android:id="@+id/outcomeFollowUpDate"
+                style="@style/OnlineMeetSheet.Picker"
+                android:gravity="center_vertical"
+                android:drawableEnd="@drawable/ic_filter_calendar"
+                tools:text="Fri, 27 Nov" />
+
+            <TextView
+                style="@style/DialerSectionTitle"
+                android:text="Time" />
+
+            <TextView
+                android:id="@+id/tvOutcomeSlotsStatus"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:textAppearance="@style/TextAppearance.Mconnect.LabelSmall"
+                android:textColor="?attr/colorForegroundMuted"
+                tools:text="Loading free times…" />
+
+            <HorizontalScrollView
+                android:id="@+id/outcomeSlotsScroll"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:overScrollMode="never"
+                android:scrollbars="none">
+
+                <com.google.android.material.chip.ChipGroup
+                    android:id="@+id/outcomeSlots"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    app:chipSpacingHorizontal="8dp"
+                    app:singleLine="true" />
+            </HorizontalScrollView>
+
+            <TextView
+                style="@style/DialerSectionTitle"
+                android:text="Priority" />
+
+            <com.google.android.material.chip.ChipGroup
+                android:id="@+id/outcomePriority"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                app:chipSpacingHorizontal="8dp" />
+        </LinearLayout>
+
+        <!-- Not interested: a reason, and a detail for most reasons. -->
+        <LinearLayout
+            android:id="@+id/outcomeNiBlock"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <TextView
+                style="@style/DialerSectionTitle"
+                android:text="Reason" />
+
+            <com.google.android.material.chip.ChipGroup
+                android:id="@+id/outcomeNiReasons"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                app:chipSpacingHorizontal="8dp" />
+
+            <EditText
+                android:id="@+id/etOutcomeNiDetail"
+                style="@style/OnlineMeetSheet.Input"
+                android:layout_marginTop="10dp"
+                android:inputType="textCapSentences"
+                android:maxLength="1000"
+                android:visibility="gone" />
+
+            <!-- MMS: looking for a different property (web NotInterested dialog). -->
+            <LinearLayout
+                android:id="@+id/outcomeNiPropertyBlock"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:visibility="gone">
+
+                <TextView
+                    style="@style/DialerSectionTitle"
+                    android:layout_marginTop="14dp"
+                    android:text="Preferred property type" />
+
+                <com.google.android.material.chip.ChipGroup
+                    android:id="@+id/outcomeNiPropertyTypes"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    app:chipSpacingHorizontal="8dp" />
+
+                <TextView
+                    style="@style/DialerSectionTitle"
+                    android:layout_marginTop="14dp"
+                    android:text="Preferred locations (optional)" />
+
+                <EditText
+                    android:id="@+id/etOutcomeNiLocations"
+                    style="@style/OnlineMeetSheet.Input"
+                    android:layout_marginTop="8dp"
+                    android:hint="Separate with commas"
+                    android:inputType="textCapWords"
+                    android:maxLength="300" />
+
+                <TextView
+                    style="@style/DialerSectionTitle"
+                    android:layout_marginTop="14dp"
+                    android:text="Payment type (optional)" />
+
+                <com.google.android.material.chip.ChipGroup
+                    android:id="@+id/outcomeNiPayment"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    app:chipSpacingHorizontal="8dp" />
+
+                <TextView
+                    style="@style/DialerSectionTitle"
+                    android:layout_marginTop="14dp"
+                    android:text="Budget" />
+
+                <com.google.android.material.chip.ChipGroup
+                    android:id="@+id/outcomeNiBudget"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    app:chipSpacingHorizontal="8dp" />
+
+                <EditText
+                    android:id="@+id/etOutcomeNiCustomBudget"
+                    style="@style/OnlineMeetSheet.Input"
+                    android:layout_marginTop="10dp"
+                    android:hint="Customer's budget"
+                    android:inputType="text"
+                    android:maxLength="60"
+                    android:visibility="gone" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- AX-239 Fix a Visit / Online Meet: book it first, then the outcome saves. -->
+        <LinearLayout
+            android:id="@+id/outcomeVisitBlock"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:background="@drawable/bg_home_trip_card"
+            android:orientation="vertical"
+            android:padding="14dp"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/tvOutcomeVisitStatus"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:textAppearance="@style/TextAppearance.Mconnect.BodySmall"
+                android:textColor="?attr/colorForegroundSecondary" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnOutcomeBookVisit"
+                style="@style/Widget.Mconnect.Button"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp" />
+        </LinearLayout>
+
+        <!-- Support: raises a support-desk ticket (web: Support type, customer email, query = notes). -->
+        <LinearLayout
+            android:id="@+id/outcomeSupportBlock"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <TextView
+                style="@style/DialerSectionTitle"
+                android:text="Support type" />
+
+            <com.google.android.material.chip.ChipGroup
+                android:id="@+id/outcomeSupportTypes"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                app:chipSpacingHorizontal="8dp" />
+
+            <EditText
+                android:id="@+id/etOutcomeSupportEmail"
+                style="@style/OnlineMeetSheet.Input"
+                android:layout_marginTop="12dp"
+                android:autofillHints="emailAddress"
+                android:hint="Customer email"
+                android:inputType="textEmailAddress" />
+        </LinearLayout>
+
+        <!-- Other topic: the call was about something else (web other-topic-outcome). -->
+        <LinearLayout
+            android:id="@+id/outcomeOtherBlock"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <EditText
+                android:id="@+id/etOutcomeOtherTopic"
+                style="@style/OnlineMeetSheet.Input"
+                android:layout_marginTop="16dp"
+                android:hint="What was the call about?"
+                android:inputType="textCapSentences"
+                android:maxLength="200" />
+
+            <EditText
+                android:id="@+id/etOutcomeOtherClient"
+                style="@style/OnlineMeetSheet.Input"
+                android:layout_marginTop="10dp"
+                android:hint="Client name"
+                android:inputType="textCapWords"
+                android:maxLength="200" />
+
+            <TextView
+                android:id="@+id/outcomeOtherOrgType"
+                style="@style/OnlineMeetSheet.Picker"
+                android:layout_marginTop="10dp"
+                android:drawableEnd="@drawable/ic_filter_chevron_down"
+                android:gravity="center_vertical"
+                android:hint="Organization type" />
+        </LinearLayout>
+
+        <!-- Notes: follow-up description, complaint details, invalid reason. -->
+        <EditText
+            android:id="@+id/etOutcomeNotes"
+            style="@style/OnlineMeetSheet.Input"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:gravity="top"
+            android:inputType="textCapSentences|textMultiLine"
+            android:maxLines="5"
+            android:minHeight="@dimen/input_height"
+            android:paddingVertical="12dp"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/tvOutcomeError"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:background="@drawable/bg_badge_error"
+            android:paddingHorizontal="12dp"
+            android:paddingVertical="8dp"
+            android:textAppearance="@style/TextAppearance.Mconnect.LabelSmall"
+            android:textColor="?attr/colorError"
+            android:visibility="gone" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnOutcomeSave"
+            style="@style/Widget.Mconnect.Button"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp"
+            android:text="Save outcome"
+            android:visibility="gone" />
+    </LinearLayout>
+</androidx.core.widget.NestedScrollView>
