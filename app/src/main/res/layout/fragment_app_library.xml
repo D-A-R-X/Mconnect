@@ -1526,6 +1526,24 @@
                                 android:src="@drawable/ic_apps_chevron" />
                         </LinearLayout>
 
+                        <LinearLayout
+                            android:id="@+id/itemMarketingMyWork"
+                            android:layout_width="match_parent" android:layout_height="wrap_content"
+                            android:orientation="horizontal" android:gravity="center_vertical"
+                            android:paddingVertical="@dimen/input_padding_horizontal"
+                            android:background="?attr/selectableItemBackground"
+                            android:clickable="true" android:focusable="true">
+                            <ImageView android:layout_width="32dp" android:layout_height="32dp"
+                                android:contentDescription="@null" android:src="@drawable/ic_apps_leads" />
+                            <TextView android:layout_width="0dp" android:layout_height="wrap_content"
+                                android:layout_weight="1" android:layout_marginStart="@dimen/field_gap"
+                                android:text="@string/my_work_title"
+                                android:textAppearance="@style/TextAppearance.Mconnect.Label"
+                                android:textColor="?attr/colorForegroundPrimary" />
+                            <ImageView android:layout_width="16dp" android:layout_height="16dp"
+                                android:contentDescription="@null" android:src="@drawable/ic_apps_chevron" />
+                        </LinearLayout>
+
                         <View
                             android:layout_width="match_parent"
                             android:layout_height="1dp"

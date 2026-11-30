@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Ported with the Airix My Work screens (MMS-327). -->
+<resources>
+    <style name="DialerSectionTitle">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginTop">@dimen/section_gap</item>
+        <item name="android:textAppearance">@style/TextAppearance.Mconnect.Label</item>
+        <item name="android:textColor">?attr/colorForegroundPrimary</item>
+    </style>
+
+    <style name="OnlineMeetSheet.Picker" parent="OnlineMeetSheet.Input">
+        <item name="android:clickable">true</item>
+        <item name="android:focusable">false</item>
+        <item name="android:cursorVisible">false</item>
+        <item name="android:inputType">none</item>
+        <!-- inputType none makes an EditText multi-line, so maxLines alone
+             let "Tue, 6 Oct 2026" wrap and clip; force one ellipsized line. -->
+        <item name="android:singleLine">true</item>
+        <item name="android:ellipsize">end</item>
+        <item name="android:drawableEnd">@drawable/ic_field_chevron</item>
+    </style>
+
+    <style name="DialerRoundCaption">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginTop">8dp</item>
+        <item name="android:textAppearance">@style/TextAppearance.Mconnect.LabelSmall</item>
+        <item name="android:textColor">?attr/colorForegroundSecondary</item>
+    </style>
+
+    <style name="MyWorkStat">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:gravity">start</item>
+        <item name="android:lineSpacingExtra">2dp</item>
+        <item name="android:textAppearance">@style/TextAppearance.Mconnect.LabelSmall</item>
+        <item name="android:textColor">?attr/colorForegroundSecondary</item>
+    </style>
+
+    <style name="DialerRoundButton">
+        <item name="android:layout_width">@dimen/call_button</item>
+        <item name="android:layout_height">@dimen/call_button</item>
+        <item name="android:background">@drawable/bg_call_round_neutral</item>
+        <item name="android:padding">19dp</item>
+        <item name="android:scaleType">fitCenter</item>
+        <item name="android:tint">?attr/colorForegroundPrimary</item>
+    </style>
+
+    <style name="OnlineMeetSheet.Input" parent="Widget.Mconnect.TextField">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_marginTop">6dp</item>
+        <item name="android:importantForAutofill">no</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:layout_height">@dimen/field_height</item>
+    </style>
+
+    <style name="TextAppearance.Mconnect.Field" parent="TextAppearance.Mconnect.Body" />
+
+    <style name="Widget.Mconnect.TextField" parent="">
+        <item name="android:background">@drawable/bg_mconnect_field</item>
+        <item name="android:minHeight">@dimen/field_height</item>
+        <item name="android:paddingStart">@dimen/field_padding_start</item>
+        <item name="android:paddingEnd">@dimen/field_padding_start</item>
+        <item name="android:paddingTop">@dimen/field_padding_vertical</item>
+        <item name="android:paddingBottom">@dimen/field_padding_vertical</item>
+        <item name="android:gravity">center_vertical|start</item>
+        <item name="android:textAppearance">@style/TextAppearance.Mconnect.Field</item>
+        <item name="android:textColor">@color/field_text</item>
+        <item name="android:textColorHint">?attr/colorForegroundMuted</item>
+        <item name="android:drawablePadding">@dimen/field_icon_gap</item>
+    </style>
+</resources>

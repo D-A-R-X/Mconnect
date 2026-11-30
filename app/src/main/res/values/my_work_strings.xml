@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="my_work_title">My Work</string>
+    <string name="my_work_stage">Work stage</string>
+    <string name="my_work_queue">Work type</string>
+    <string name="my_work_search">Search customers</string>
+    <string name="my_work_refresh">Search / Refresh</string>
+    <string name="my_work_more">Load more</string>
+    <string name="my_work_empty">No work matches these filters</string>
+    <string name="my_work_loading">Loading My Work…</string>
+    <string name="my_work_partial">Results are updating or limited. Refresh to check again.</string>
+    <string name="my_work_counts">To call: %1$d · AI review: %2$d · Outcome: %3$d · Completed: %4$d</string>
+    <string name="my_work_customer">Customer</string>
+    <string name="my_work_updated">Work updated</string>
+    <string-array name="my_work_stages"><item>To call</item><item>AI review</item><item>Outcome pending</item><item>Completed</item></string-array>
+    <string-array name="my_work_queues"><item>All work types</item><item>Facebook</item><item>First contact</item><item>Follow-up</item><item>Abandoned</item><item>Mobile missed</item><item>Call review</item></string-array>
+</resources>

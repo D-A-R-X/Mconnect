@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Ported with the Airix My Work screens (MMS-327). -->
+<resources>
+    <declare-styleable name="MconnectSearchBar">
+        <attr name="msb_hint" format="string" />
+        <attr name="msb_trailingIcon" format="reference" />
+        <attr name="msb_trailingContentDescription" format="string" />
+        <attr name="android:inputType" />
+        <attr name="android:imeOptions" />
+        <attr name="android:maxLength" />
+        <attr name="android:importantForAutofill" />
+    </declare-styleable>
+</resources>

@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Ported with the Airix My Work screens (MMS-327). -->
+<resources>
+    <dimen name="work_card_padding">14dp</dimen>
+
+    <dimen name="call_button_row">40dp</dimen>
+
+    <dimen name="work_chip_height">22dp</dimen>
+
+    <dimen name="field_corner_radius">12dp</dimen>
+
+    <dimen name="field_height">48dp</dimen>
+
+    <dimen name="field_icon_gap">10dp</dimen>
+
+    <dimen name="search_bar_badge_size">8dp</dimen>
+
+    <dimen name="search_bar_height">@dimen/field_height</dimen>
+
+    <dimen name="field_stroke_width">1dp</dimen>
+
+    <dimen name="call_button">64dp</dimen>
+
+    <dimen name="search_bar_icon_size">@dimen/field_icon_size</dimen>
+
+    <dimen name="search_bar_touch_target">@dimen/field_touch_target</dimen>
+
+    <dimen name="field_touch_target">48dp</dimen>
+
+    <dimen name="field_icon_size">20dp</dimen>
+
+    <dimen name="search_bar_padding_start">@dimen/field_padding_start</dimen>
+
+    <dimen name="field_padding_start">14dp</dimen>
+    <dimen name="field_padding_vertical">8dp</dimen>
+</resources>

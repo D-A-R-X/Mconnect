@@ -1,0 +1,169 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- AX-235: My Work filters (web Filters sheet): date, order, lead status,
+     saved outcome (Completed tab). Reset restores the web defaults.
+     AX-276: telecaller (only when core says canViewTeam) and organization
+     type; Reset is now labelled "Clear all" (same defaults). -->
+<androidx.core.widget.NestedScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="?attr/colorSurfacePrimary">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingHorizontal="@dimen/screen_padding_horizontal"
+        android:paddingTop="20dp"
+        android:paddingBottom="24dp">
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Filters"
+            android:textAppearance="@style/TextAppearance.Mconnect.HeadingLg"
+            android:textColor="?attr/colorForegroundPrimary" />
+
+        <!-- AX-276: managers only (core canViewTeam); core scopes the list. -->
+        <LinearLayout
+            android:id="@+id/filterStaffBlock"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <TextView
+                style="@style/DialerSectionTitle"
+                android:text="Telecaller" />
+
+            <TextView
+                android:id="@+id/filterStaff"
+                style="@style/OnlineMeetSheet.Picker"
+                android:gravity="center_vertical"
+                android:drawableEnd="@drawable/ic_filter_chevron_down" />
+        </LinearLayout>
+
+        <TextView
+            style="@style/DialerSectionTitle"
+            android:text="Date" />
+
+        <com.google.android.material.chip.ChipGroup
+            android:id="@+id/filterDateGroup"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            app:chipSpacingHorizontal="8dp"
+            app:selectionRequired="true"
+            app:singleSelection="true" />
+
+        <LinearLayout
+            android:id="@+id/filterCustomRow"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:orientation="horizontal"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/filterCustomStart"
+                style="@style/OnlineMeetSheet.Picker"
+                android:gravity="center_vertical"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:hint="From" />
+
+            <TextView
+                android:id="@+id/filterCustomEnd"
+                style="@style/OnlineMeetSheet.Picker"
+                android:gravity="center_vertical"
+                android:layout_width="0dp"
+                android:layout_marginStart="@dimen/field_gap"
+                android:layout_weight="1"
+                android:hint="To" />
+        </LinearLayout>
+
+        <TextView
+            style="@style/DialerSectionTitle"
+            android:text="Order" />
+
+        <com.google.android.material.chip.ChipGroup
+            android:id="@+id/filterSortGroup"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            app:chipSpacingHorizontal="8dp"
+            app:selectionRequired="true"
+            app:singleSelection="true" />
+
+        <!-- Core organizationType filter (Aivida). MMS web has none: hidden in MMS. -->
+        <LinearLayout
+            android:id="@+id/filterOrgTypeBlock"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <TextView
+                style="@style/DialerSectionTitle"
+                android:text="Organization type" />
+
+            <TextView
+                android:id="@+id/filterOrgType"
+                style="@style/OnlineMeetSheet.Picker"
+                android:gravity="center_vertical"
+                android:drawableEnd="@drawable/ic_filter_chevron_down" />
+        </LinearLayout>
+
+        <TextView
+            style="@style/DialerSectionTitle"
+            android:text="Lead status" />
+
+        <TextView
+            android:id="@+id/filterLeadStatus"
+            style="@style/OnlineMeetSheet.Picker"
+                android:gravity="center_vertical"
+            android:drawableEnd="@drawable/ic_filter_chevron_down" />
+
+        <LinearLayout
+            android:id="@+id/filterOutcomeBlock"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <TextView
+                style="@style/DialerSectionTitle"
+                android:text="Outcome saved" />
+
+            <TextView
+                android:id="@+id/filterOutcome"
+                style="@style/OnlineMeetSheet.Picker"
+                android:gravity="center_vertical"
+                android:drawableEnd="@drawable/ic_filter_chevron_down" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="28dp"
+            android:orientation="horizontal">
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnFilterReset"
+                style="@style/Widget.Mconnect.Button.Secondary"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="Clear all" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnFilterApply"
+                style="@style/Widget.Mconnect.Button"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="@dimen/field_gap"
+                android:layout_weight="1"
+                android:text="Apply" />
+        </LinearLayout>
+    </LinearLayout>
+</androidx.core.widget.NestedScrollView>

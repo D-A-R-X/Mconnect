@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Field value text (AX-262): reduced emphasis when the field is disabled. -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:color="?attr/colorForegroundSecondary" android:state_enabled="false" />
+    <item android:color="?attr/colorForegroundPrimary" />
+</selector>

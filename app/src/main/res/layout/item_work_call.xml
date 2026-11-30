@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- AX-235: one call in the customer's history (direction, time, status with
+     talk vs ring time, saved outcome, AI summary). Phase 5 adds playback. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_marginTop="10dp"
+    android:background="@drawable/bg_home_trip_card"
+    android:foreground="?attr/selectableItemBackground"
+    android:orientation="horizontal"
+    android:padding="@dimen/work_card_padding">
+
+    <ImageView
+        android:id="@+id/ivWorkCallDirection"
+        android:layout_width="36dp"
+        android:layout_height="36dp"
+        android:background="@drawable/bg_call_round_soft_success"
+        android:importantForAccessibility="no"
+        android:padding="9dp"
+        android:src="@drawable/ic_dialer_call"
+        app:tint="?attr/colorSuccess" />
+
+    <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="12dp"
+        android:layout_weight="1"
+        android:orientation="vertical">
+
+        <TextView
+            android:id="@+id/tvWorkCallTitle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="2"
+            android:fontFamily="@font/inter_semibold"
+            android:includeFontPadding="false"
+            android:textColor="?attr/colorForegroundPrimary"
+            android:textSize="14sp"
+            tools:text="Outgoing · 26 Nov 12:10" />
+
+        <TextView
+            android:id="@+id/tvWorkCallMeta"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:includeFontPadding="false"
+            android:textAppearance="@style/TextAppearance.Mconnect.LabelSmall"
+            android:textColor="?attr/colorForegroundSecondary"
+            tools:text="Answered · 1:20 · Agent Name" />
+
+        <com.google.android.material.chip.ChipGroup
+            android:id="@+id/workCallChips"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:visibility="gone"
+            app:chipSpacingHorizontal="6dp"
+            app:chipSpacingVertical="6dp" />
+
+        <TextView
+            android:id="@+id/tvWorkCallSummary"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:ellipsize="end"
+            android:lineSpacingExtra="2dp"
+            android:maxLines="3"
+            android:textAppearance="@style/TextAppearance.Mconnect.BodySmall"
+            android:textColor="?attr/colorForegroundSecondary"
+            android:visibility="gone" />
+    </LinearLayout>
+
+    <ImageButton
+        android:id="@+id/btnWorkCallPlay"
+        android:layout_width="@dimen/call_button_row"
+        android:layout_height="@dimen/call_button_row"
+        android:layout_marginStart="8dp"
+        android:background="@drawable/bg_call_round_neutral"
+        android:contentDescription="Play recording"
+        android:padding="10dp"
+        android:scaleType="fitCenter"
+        android:src="@drawable/ic_dialer_play"
+        android:tint="?attr/colorForegroundPrimary"
+        android:visibility="gone" />
+</LinearLayout>

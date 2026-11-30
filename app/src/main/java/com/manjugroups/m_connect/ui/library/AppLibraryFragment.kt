@@ -482,10 +482,19 @@ class AppLibraryFragment : Fragment() {
             row = binding.itemMarketingSiteVisits,
             allowed = session.hasPermission("marketing.siteVisits.view"),
         ) { openScreen(SiteVisitsFragment()) }
+        // The dialer lives inside My Work now (keypad + Call). A separate Dialer
+        // row stays only for staff with dialer rights who can't open My Work,
+        // so nobody loses the dialer (or its Available/Break status).
+        val canOpenMyWork = com.manjugroups.m_connect.telecaller.mywork.MyWorkReadContract
+            .canOpen(session.isAdmin, session.iamPermissions.toSet())
         bindIamEntry(
             row = binding.itemMarketingDialer,
-            allowed = hasAny(listOf("telecaller.dashboard", "telecaller.calls")),
+            allowed = hasAny(listOf("telecaller.dashboard", "telecaller.calls")) && !canOpenMyWork,
         ) { openScreen(DialerFragment()) }
+        bindIamEntry(
+            row = binding.itemMarketingMyWork,
+            allowed = com.manjugroups.m_connect.telecaller.mywork.MyWorkReadContract.canOpen(session.isAdmin, session.iamPermissions.toSet()),
+        ) { openScreen(com.manjugroups.m_connect.ui.telecaller.mywork.MyWorkFragment.newInstance()) }
         // Leads is gated as Coming Soon — same treatment as Dialer / Inventory.
         // IAM still decides whether the row appears, but it's non-tappable
         // until the feature ships. Layout swaps the chevron for a "Coming
@@ -885,6 +894,7 @@ class AppLibraryFragment : Fragment() {
                     R.id.itemMarketingSiteVisits,
                     R.id.itemMarketingMyLeads,
                     R.id.itemMarketingDialer,
+                    R.id.itemMarketingMyWork,
                     R.id.itemMarketingInventory,
                     R.id.itemMarketingNewBooking,
                     R.id.itemMarketingLayoutMaps,

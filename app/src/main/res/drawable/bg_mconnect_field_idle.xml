@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Shared field background, resting state (AX-259 field tokens). -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="?attr/colorSurfaceSecondary" />
+    <stroke
+        android:width="@dimen/field_stroke_width"
+        android:color="?attr/colorBorder" />
+    <corners android:radius="@dimen/field_corner_radius" />
+</shape>
