@@ -12,6 +12,16 @@ import retrofit2.Response
 import java.net.SocketTimeoutException
 
 class HrApplicationErrorTest {
+    @Test fun monthlyHourRefusalIsReadableThroughBothResponsePaths() {
+        val raw = "Monthly permission limit (4 hours) exceeded. You have used 3.0833333333333333h of 4h. Please apply for leave instead."
+        val expected = "This request exceeds your monthly permission limit. Used: 3 hr 5 min of 4 hr. Remaining: 55 min. Choose a shorter duration or apply for leave."
+        assertEquals(expected, HrApplicationError.clean(raw))
+        val body = com.google.gson.Gson().toJson(mapOf("success" to false, "error" to "Uncaught Error: $raw\n    at handler"))
+        val error = http(500, body)
+        assertEquals(expected, HrApplicationError.message(error, "Permission"))
+        assertFalse(HrApplicationError.isAmbiguous(error))
+        assertEquals(expected, HrApplicationError.clean(expected))
+    }
     private fun http(status: Int, body: String) = HttpException(Response.error<String>(status, body.toResponseBody()))
 
     @Test fun preservesPolicyReasonEvenOnAnOlderServer500() {
