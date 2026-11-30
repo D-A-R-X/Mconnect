@@ -123,6 +123,7 @@ class FilterTabsView @JvmOverloads constructor(
             val active = i == index
             pill.setBackgroundResource(if (active) selectedBgRes else unselectedBgRes)
             pill.setTextColor(if (active) textColorSelected else textColorUnselected)
+            pill.isSelected = active // TalkBack announces the selected pill (tab parity).
         }
         if (scrollIntoView) scrollPillIntoView(index)
     }

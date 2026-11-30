@@ -31,7 +31,7 @@ import com.manjugroups.m_connect.telecaller.mywork.LeadWorkspaceSection
 import com.manjugroups.m_connect.telecaller.mywork.LeadWorkspaceReview
 import com.manjugroups.m_connect.telecaller.mywork.LeadVerificationState
 import com.manjugroups.m_connect.telecaller.mywork.LeadVerificationStatus
-import com.google.android.material.tabs.TabLayout
+import androidx.core.content.ContextCompat
 import com.manjugroups.m_connect.ui.common.MconnectButtons
 import com.manjugroups.m_connect.telecaller.outcome.OutcomeTarget
 import com.manjugroups.m_connect.ui.common.SkeletonLoader
@@ -76,6 +76,8 @@ class MyWorkLeadFragment : Fragment() {
     private var handledCallSeq: Long = -1L
     private var callPlacedAt: Long? = null
     private var outcomeSaved = false
+    /** Section pill labels last drawn (rebuilt only when the Calls count changes). */
+    private var sectionLabels: List<String>? = null
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
         _binding = FragmentMyWorkLeadBinding.inflate(inflater, container, false)
@@ -87,19 +89,17 @@ class MyWorkLeadFragment : Fragment() {
         visitBooking.register()
         renderHeader(null)
         val ownedBinding = binding
+        // Web-style section pills (MMS-329, Airix AX-283): filled brand pill when
+        // selected, outlined otherwise; scrolls when they overflow.
         binding.workLeadSections.apply {
-            LeadWorkspaceSection.entries.forEach { addTab(newTab().setText(it.label)) }
-            getTabAt(viewModel.section.ordinal)?.select()
-            addOnTabSelectedListener(object : TabLayout.OnTabSelectedListener {
-                override fun onTabSelected(tab: TabLayout.Tab) {
-                    if (_binding !== ownedBinding || !isResumed || isHidden || !viewModel.canUsePane()) return
-                    LeadWorkspaceSection.entries.getOrNull(tab.position)?.let(viewModel::selectSection)
-                    render(viewModel.state.value)
-                }
-                override fun onTabUnselected(tab: TabLayout.Tab) = Unit
-                override fun onTabReselected(tab: TabLayout.Tab) = Unit
-            })
+            selectedBgRes = R.drawable.bg_work_section_pill_selected
+            unselectedBgRes = R.drawable.bg_work_section_pill_unselected
+            textColorSelected = ContextCompat.getColorStateList(requireContext(), R.color.mc_button_on_filled)?.defaultColor
+                ?: textColorSelected
+            textColorUnselected = WorkChips.color(requireContext(), R.attr.colorForegroundSecondary)
         }
+        sectionLabels = null
+        renderSectionTabs(binding, sectionLabels(null))
         binding.swipeWorkLead.setupPullToRefresh {
             if (_binding !== ownedBinding || !isResumed || isHidden || !viewModel.canUsePane()) return@setupPullToRefresh
             viewModel.load(userInitiated = true)
@@ -223,6 +223,7 @@ class MyWorkLeadFragment : Fragment() {
         viewModel.pauseSection()
         skeleton?.cancel()
         skeleton = null
+        sectionLabels = null
         _binding = null
         super.onDestroyView()
     }
@@ -339,7 +340,7 @@ class MyWorkLeadFragment : Fragment() {
         val calls = section == LeadWorkspaceSection.CALLS
         b.tvWorkLeadCallsTitle.visibility = if (calls) View.VISIBLE else View.GONE
         b.tvWorkLeadCallsTitle.text = if (data.calls.isEmpty()) "No calls yet" else "Calls · ${data.totalCalls}"
-        b.workLeadSections.getTabAt(LeadWorkspaceSection.CALLS.ordinal)?.text = "Calls (${data.totalCalls})"
+        renderSectionTabs(b, sectionLabels(data.totalCalls))
         b.workLeadCalls.visibility = if (calls) View.VISIBLE else View.GONE
         b.workLeadVerification.visibility = if (section == LeadWorkspaceSection.VERIFICATION) View.VISIBLE else View.GONE
         b.workLeadHistory.visibility = if (section == LeadWorkspaceSection.HISTORY) View.VISIBLE else View.GONE
@@ -349,6 +350,25 @@ class MyWorkLeadFragment : Fragment() {
         b.tvWorkLeadReviewTitle.text = banner?.title
         b.tvWorkLeadReviewDescription.text = banner?.description
         renderVerification(viewModel.verification.state.value)
+    }
+
+    private fun sectionLabels(totalCalls: Int?): List<String> = LeadWorkspaceSection.entries.map {
+        if (it == LeadWorkspaceSection.CALLS && totalCalls != null) "Calls ($totalCalls)" else it.label
+    }
+
+    /** Rebuilds the pills only when a label changes (the Calls count); otherwise keeps the selection in sync. */
+    private fun renderSectionTabs(b: FragmentMyWorkLeadBinding, labels: List<String>) {
+        val index = viewModel.section.ordinal
+        if (labels != sectionLabels) {
+            sectionLabels = labels
+            b.workLeadSections.setTabs(labels, index) { position ->
+                if (_binding !== b || !isResumed || isHidden || !viewModel.canUsePane()) return@setTabs
+                LeadWorkspaceSection.entries.getOrNull(position)?.let(viewModel::selectSection)
+                render(viewModel.state.value)
+            }
+        } else if (b.workLeadSections.getSelectedIndex() != index) {
+            b.workLeadSections.selectTab(index)
+        }
     }
 
     private fun renderHistory(data: LeadTimelineData) {
