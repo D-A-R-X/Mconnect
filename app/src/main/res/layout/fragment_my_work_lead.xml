@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- AX-235: the customer from a My Work row (web My Work lead pane, read from
-     core leads/getPhoneTimeline): header, round Call button, AI brief,
+     core leads/getPhoneTimeline): header, primary Call button, AI brief,
      details and the call history. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
@@ -32,19 +32,17 @@
             android:textSize="18sp" />
     </LinearLayout>
 
-    <com.google.android.material.tabs.TabLayout
+    <!-- Section pills (web My Work lead tabs): filled brand pill = selected,
+         outlined pill = the rest; scrolls horizontally when they overflow. -->
+    <com.manjugroups.m_connect.ui.common.FilterTabsView
         android:id="@+id/workLeadSections"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:minHeight="48dp"
         android:background="?attr/colorSurfacePrimary"
-        android:visibility="gone"
-        app:tabMode="scrollable"
-        app:tabGravity="start"
-        app:tabTextAppearance="@style/TextAppearance.Mconnect.Label"
-        app:tabIndicatorColor="?attr/colorAccentPrimary"
-        app:tabSelectedTextColor="?attr/colorAccentPrimary"
-        app:tabTextColor="?attr/colorForegroundSecondary" />
+        android:paddingHorizontal="16dp"
+        android:paddingTop="4dp"
+        android:paddingBottom="12dp"
+        android:visibility="gone" />
 
     <androidx.swiperefreshlayout.widget.SwipeRefreshLayout
         android:id="@+id/swipeWorkLead"
@@ -125,9 +123,11 @@
                         app:chipSpacingHorizontal="6dp"
                         app:chipSpacingVertical="6dp" />
 
-                    <!-- Round actions, WhatsApp style. -->
+                    <!-- Header actions: full-width primary Call (Mconnect button
+                         system, brand colour); Save outcome sits beside it as the
+                         secondary action when it applies. -->
                     <LinearLayout
-                        android:layout_width="wrap_content"
+                        android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="18dp"
                         android:gravity="center_vertical"
@@ -135,38 +135,35 @@
 
                         <LinearLayout
                             android:id="@+id/workLeadCallBlock"
-                            android:layout_width="wrap_content"
+                            android:layout_width="0dp"
                             android:layout_height="wrap_content"
-                            android:gravity="center_horizontal"
+                            android:layout_weight="1"
                             android:orientation="vertical">
 
-                            <ImageButton
+                            <com.google.android.material.button.MaterialButton
                                 android:id="@+id/btnWorkLeadCall"
-                                style="@style/DialerRoundButton"
-                                android:background="@drawable/bg_call_round_success"
+                                style="@style/Widget.Mconnect.Button"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
                                 android:contentDescription="Call"
-                                android:src="@drawable/ic_dialer_call"
-                                android:tint="?attr/colorForegroundInverse" />
-
-                            <TextView
-                                style="@style/DialerRoundCaption"
-                                android:text="Call" />
+                                android:text="Call"
+                                app:icon="@drawable/ic_dialer_call" />
                         </LinearLayout>
 
                         <LinearLayout
                             android:id="@+id/workLeadOutcomeBlock"
-                            android:layout_width="wrap_content"
+                            android:layout_width="0dp"
                             android:layout_height="wrap_content"
-                            android:layout_marginStart="20dp"
-                            android:gravity="center_horizontal"
+                            android:layout_marginStart="@dimen/field_gap"
+                            android:layout_weight="1"
                             android:orientation="vertical"
                             android:visibility="gone"
                             tools:visibility="visible">
 
                             <com.google.android.material.button.MaterialButton
                                 android:id="@+id/btnWorkLeadOutcome"
-                                style="@style/Widget.Mconnect.Button.Medium"
-                                android:layout_width="wrap_content"
+                                style="@style/Widget.Mconnect.Button.Secondary"
+                                android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
                                 android:text="Save outcome"
                                 app:icon="@drawable/ic_dialer_outcome" />

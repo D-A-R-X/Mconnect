@@ -407,9 +407,9 @@ class MyWorkFragment : Fragment() {
             listOf(icon, label, count).forEach { it.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
             icon.setImageResource(when (item.icon) {
                 MyWorkStageIcon.CALL -> com.manjugroups.m_connect.R.drawable.ic_dialer_call
-                MyWorkStageIcon.AI -> com.manjugroups.m_connect.R.drawable.ic_sparks_right
-                MyWorkStageIcon.OUTCOME -> com.manjugroups.m_connect.R.drawable.ic_leave_status_review
-                MyWorkStageIcon.DONE -> com.manjugroups.m_connect.R.drawable.ic_check_circle
+                MyWorkStageIcon.AI -> com.manjugroups.m_connect.R.drawable.ic_my_work_stage_ai
+                MyWorkStageIcon.OUTCOME -> com.manjugroups.m_connect.R.drawable.ic_my_work_stage_outcome
+                MyWorkStageIcon.DONE -> com.manjugroups.m_connect.R.drawable.ic_my_work_stage_done
             })
             button.addView(icon, android.widget.LinearLayout.LayoutParams(dp(22), dp(22)))
             button.addView(label)
