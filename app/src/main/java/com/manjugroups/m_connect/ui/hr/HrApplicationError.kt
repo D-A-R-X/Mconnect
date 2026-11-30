@@ -68,7 +68,7 @@ internal object HrApplicationError {
         // Convex describing its own limits ("Too many concurrent requests …
         // upgrade to Convex Pro") was shown word for word on the permission form.
         if (com.manjugroups.m_connect.network.ApiErrors.isInfrastructureText(text)) return null
-        return text
+        return PermissionLimitMessage.rewrite(text) ?: text
     }
 
     private val GATEWAY_TEXT = Regex(
