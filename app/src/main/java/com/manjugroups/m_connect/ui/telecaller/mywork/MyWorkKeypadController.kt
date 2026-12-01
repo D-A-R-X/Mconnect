@@ -13,7 +13,6 @@ import android.widget.TextView
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.doOnLayout
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.bottomsheet.BottomSheetDialog
@@ -77,8 +76,13 @@ class MyWorkKeypadController(
         dialog = BottomSheetDialog(host.requireContext()).also { sheet ->
             sheet.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN or WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
             sheet.setContentView(b.root)
-            // A bounded native sheet keeps the footer reachable at large text sizes.
-            b.root.layoutParams = b.root.layoutParams.apply { height = (host.resources.displayMetrics.heightPixels * 0.85f).toInt() }
+            // Full page: the sheet fills the screen and the keys are sized to the
+            // height left above the Call footer, so nothing scrolls on short phones.
+            b.root.layoutParams = b.root.layoutParams.apply { height = android.view.ViewGroup.LayoutParams.MATCH_PARENT }
+            sheet.findViewById<View>(com.google.android.material.R.id.design_bottom_sheet)?.let { container ->
+                container.layoutParams = container.layoutParams.apply { height = android.view.ViewGroup.LayoutParams.MATCH_PARENT }
+            }
+            sheet.behavior.skipCollapsed = true
             sheet.behavior.state = com.google.android.material.bottomsheet.BottomSheetBehavior.STATE_EXPANDED
             sheet.setOnDismissListener {
                 imeAdmission.retire(b)
@@ -166,6 +170,7 @@ class MyWorkKeypadController(
         clearLookup()
         panel.reset()
         ui?.keypadRecentList?.let { it.removeAllViews(); it.visibility = View.GONE }
+        ui?.keypadRecentScroll?.visibility = View.GONE
     }
 
     fun onHostVisible() {
@@ -385,9 +390,9 @@ class MyWorkKeypadController(
         b.keypadNumber.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (draft.isEmpty()) 22f else 32f)
         b.keypadNumber.typeface = androidx.core.content.res.ResourcesCompat.getFont(host.requireContext(),
             if (draft.isEmpty()) R.font.inter_regular else R.font.inter_semibold)
-        b.keypadBody.gravity = if (panel.numberVisible) Gravity.CENTER_VERTICAL else Gravity.TOP
         b.keypadEntry.visibility = if (panel.numberVisible) View.VISIBLE else View.GONE
         b.keypadRecentList.visibility = if (panel.numberVisible) View.GONE else View.VISIBLE
+        b.keypadRecentScroll.visibility = b.keypadRecentList.visibility
         b.keypadCallControls.visibility = if (panel.numberVisible) View.VISIBLE else View.GONE
         val modeId = if (panel.numberVisible) b.keypadMode.id else b.keypadRecents.id
         if (b.keypadModes.checkedButtonId != modeId) b.keypadModes.check(modeId)
@@ -429,7 +434,7 @@ class MyWorkKeypadController(
             "7" to "PQRS", "8" to "TUV", "9" to "WXYZ", "*" to "", "0" to "+", "#" to "")
         val views = mutableListOf<Triple<LinearLayout, TextView, TextView?>>()
         for (rowKeys in keys.chunked(3)) {
-            val row = LinearLayout(host.requireContext()).apply { orientation = LinearLayout.HORIZONTAL }
+            val row = LinearLayout(host.requireContext()).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
             rowKeys.forEach { (digit, letters) ->
                 val slot = FrameLayout(host.requireContext()).apply { importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
                 val circle = LinearLayout(host.requireContext()).apply {
@@ -456,22 +461,31 @@ class MyWorkKeypadController(
                 circle.addView(digitView)
                 captionView?.let { circle.addView(it) }
                 slot.addView(circle, FrameLayout.LayoutParams(dp(64), dp(64), Gravity.CENTER))
-                row.addView(slot, LinearLayout.LayoutParams(0, dp(72), 1f))
+                row.addView(slot, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
                 views += Triple(circle, digitView, captionView)
             }
-            container.addView(row)
+            // Rows share the keys area equally; it is weighted to the space above the footer.
+            container.addView(row, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
         }
-        fun applyGeometry(width: Int) {
-            val geometry = KeypadKeyGeometry.metrics(width, host.resources.displayMetrics.density, host.resources.configuration.fontScale)
+        var appliedSide = -1
+        fun applyGeometry(width: Int, height: Int) {
+            val geometry = KeypadKeyGeometry.metrics(width, height, host.resources.displayMetrics.density, host.resources.configuration.fontScale)
+            if (geometry.sidePx == appliedSide) return
+            appliedSide = geometry.sidePx
             views.forEach { (circle, digit, caption) ->
                 circle.layoutParams = FrameLayout.LayoutParams(geometry.sidePx, geometry.sidePx, Gravity.CENTER)
-                (circle.parent as FrameLayout).layoutParams = LinearLayout.LayoutParams(0, geometry.sidePx + dp(8), 1f)
                 digit.setTextSize(TypedValue.COMPLEX_UNIT_PX, geometry.digitTextPx)
                 caption?.setTextSize(TypedValue.COMPLEX_UNIT_PX, geometry.captionTextPx)
             }
         }
-        applyGeometry((host.resources.displayMetrics.widthPixels - dp(32)).coerceAtLeast(1))
-        container.doOnLayout { if (ui === origin && host.isAdded) applyGeometry(it.width) }
+        applyGeometry((host.resources.displayMetrics.widthPixels - dp(32)).coerceAtLeast(1), 0)
+        // Row heights come from the weights, not the circles, so resizing keys cannot loop.
+        // Re-fit when the area changes (lead matches appear, rotation).
+        container.addOnLayoutChangeListener { view, left, top, right, bottom, _, _, _, _ ->
+            if (ui === origin && host.isAdded && right > left && bottom > top) {
+                view.post { if (ui === origin && host.isAdded) applyGeometry(right - left, bottom - top) }
+            }
+        }
     }
 
     private fun dp(value: Int) = (host.resources.displayMetrics.density * value).toInt()

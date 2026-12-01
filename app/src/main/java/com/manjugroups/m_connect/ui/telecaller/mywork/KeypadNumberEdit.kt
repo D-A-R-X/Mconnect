@@ -46,6 +46,26 @@ object KeypadKeyGeometry {
         val side = minOf(column, desired).coerceAtLeast(1)
         return Metrics(side, minOf(24f * scale * font, side * .43f), minOf(10f * scale * font, side * .17f))
     }
+
+    /**
+     * Full-page keypad, adaptive to the screen: a key is as large as both its
+     * column (a third of the width, less a 20dp gap) and its row (a quarter of
+     * the keys area, less a 12dp gap) allow, between a 40dp floor and an 88dp
+     * cap. Small phones get compact keys that still fit above the Call footer;
+     * tall phones get large, easy keys instead of empty space. Digits and
+     * letters scale with the key.
+     */
+    fun metrics(availableWidthPx: Int, availableHeightPx: Int, density: Float, fontScale: Float): Metrics {
+        if (availableHeightPx <= 0) return metrics(availableWidthPx, density, fontScale)
+        val scale = density.takeIf { it.isFinite() && it > 0f } ?: 1f
+        val font = (fontScale.takeIf { it.isFinite() && it > 0f } ?: 1f).coerceIn(1f, 1.13f)
+        val column = availableWidthPx / 3 - (20f * scale).toInt()
+        val row = availableHeightPx / 4 - (12f * scale).toInt()
+        val floor = (40f * scale).toInt()
+        val cap = (88f * scale).toInt()
+        val side = minOf(column, row, cap).coerceAtLeast(minOf(floor, availableWidthPx / 3)).coerceAtLeast(1)
+        return Metrics(side, side * .38f * font, side * .15f * font)
+    }
 }
 
 /** UTF-16 native selection; edits must preserve complete grapheme clusters. No clipboard access. */
