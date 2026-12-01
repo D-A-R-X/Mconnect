@@ -48,6 +48,10 @@ object TrackingNotification {
     // next-shift notification can never show a multi-day elapsed timer.
     private const val STALE_MS = 16L * 60 * 60 * 1000
 
+    /** Says what started it and how it ends: Clock In starts, Clock Out stops. */
+    private const val NEUTRAL_TEXT =
+        "Started when you clocked in. It stops when you clock out."
+
     fun ensureChannel(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val mgr = context.getSystemService(NotificationManager::class.java) ?: return
@@ -85,7 +89,11 @@ object TrackingNotification {
         )
 
         val builder = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_tab_home)
+            // A location pin, so the status-bar icon itself says what is
+            // running (Play FGS policy: tracking must be perceptible).
+            .setSmallIcon(R.drawable.ic_map_pin)
+            // Header line on every variant, including visits and trips.
+            .setSubText("Location sharing on")
             .setContentIntent(pi)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
@@ -94,8 +102,9 @@ object TrackingNotification {
 
         if (activity == null) {
             return builder
-                .setContentTitle("M-Connect Tracking")
-                .setContentText("Location tracking is active during your shift.")
+                .setContentTitle("Sharing your location while you're on duty")
+                .setContentText(NEUTRAL_TEXT)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(NEUTRAL_TEXT))
                 .build()
         }
 
@@ -137,7 +146,7 @@ object TrackingNotification {
         "cp" -> "Client visit in progress"
         "sv" -> "Site visit in progress"
         "fleet" -> "Fleet trip in progress"
-        else -> "Location tracking is active during your shift."
+        else -> NEUTRAL_TEXT
     }
 
     private fun colorFor(kind: String): Int = when (kind) {
