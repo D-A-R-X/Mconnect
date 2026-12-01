@@ -446,7 +446,7 @@ class MyWorkFragment : Fragment() {
         val color = android.util.TypedValue()
         fun resolve(attr: Int): Int { requireContext().theme.resolveAttribute(attr, color, true); return color.data }
         MyWorkStageNavigation.items(state.counts?.stageCounts, state.filters.stage.wire).zip(stageViews).forEach { (item, views) ->
-            val tint = resolve(if (item.selected) com.manjugroups.m_connect.R.attr.colorAccentPrimary else com.manjugroups.m_connect.R.attr.colorForegroundSecondary)
+            val tint = resolve(if (item.selected) com.manjugroups.m_connect.R.attr.colorButtonPrimary else com.manjugroups.m_connect.R.attr.colorForegroundSecondary)
             views.icon.imageTintList = android.content.res.ColorStateList.valueOf(tint)
             views.label.text = item.label; views.label.setTextColor(tint)
             views.count.text = item.count?.toString().orEmpty(); views.count.setTextColor(tint)

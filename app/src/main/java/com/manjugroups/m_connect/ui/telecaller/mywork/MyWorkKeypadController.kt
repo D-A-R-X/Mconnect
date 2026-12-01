@@ -407,7 +407,7 @@ class MyWorkKeypadController(
     private fun applyPresentationPalette(b: SheetMyWorkKeypadBinding) {
         fun colors(state: Int, active: Int, inactive: Int) = android.content.res.ColorStateList(
             arrayOf(intArrayOf(state), intArrayOf()), intArrayOf(active, inactive))
-        val modeText = colors(android.R.attr.state_checked, resolveColor(R.attr.colorAccentPrimary), resolveColor(R.attr.colorForegroundSecondary))
+        val modeText = colors(android.R.attr.state_checked, resolveColor(R.attr.colorButtonPrimary), resolveColor(R.attr.colorForegroundSecondary))
         val modeSurface = colors(android.R.attr.state_checked, resolveColor(R.attr.colorSurfacePrimary), resolveColor(R.attr.colorSurfaceSecondary))
         listOf(b.keypadMode, b.keypadRecents).forEach { button ->
             button.setTextColor(modeText)
@@ -418,7 +418,7 @@ class MyWorkKeypadController(
             button.stateListAnimator = null
         }
         b.keypadCall.backgroundTintList = colors(android.R.attr.state_enabled,
-            resolveColor(R.attr.colorAccentPrimary), resolveColor(R.attr.colorSurfaceSecondary))
+            resolveColor(R.attr.colorButtonPrimary), resolveColor(R.attr.colorSurfaceSecondary))
         b.keypadCall.imageTintList = colors(android.R.attr.state_enabled,
             resolveColor(R.attr.colorForegroundInverse), resolveColor(R.attr.colorForegroundMuted))
     }
