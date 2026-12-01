@@ -58,6 +58,29 @@ class KeypadNumberEditTest {
         assertTrue(KeypadKeyGeometry.metrics(360, 1f, 2f).sidePx > KeypadKeyGeometry.metrics(360, 1f, 1f).sidePx)
     }
 
+    @Test fun fullPageKeysAdaptToWidthAndHeight() {
+        for (density in listOf(1f, 2.625f, 3.5f)) for (widthDp in listOf(300, 360, 411, 600))
+            for (heightDp in listOf(232, 300, 420, 560, 800)) for (fontScale in listOf(0.85f, 1f, 1.3f, 2f)) {
+                val width = (widthDp * density).toInt()
+                val height = (heightDp * density).toInt()
+                val key = KeypadKeyGeometry.metrics(width, height, density, fontScale)
+                val case = "w=$widthDp h=$heightDp d=$density f=$fontScale"
+                // Three keys and their gaps fit the width; four rows and their gaps fit the height.
+                assertTrue(case, (key.sidePx + (20 * density).toInt()) * 3 <= width)
+                assertTrue(case, (key.sidePx + (12 * density).toInt()) * 4 <= height)
+                assertTrue(case, key.sidePx >= (40 * density).toInt())
+                assertTrue(case, key.sidePx <= (88 * density).toInt())
+                assertTrue(case, key.digitTextPx <= key.sidePx * .43f)
+                assertTrue(case, key.captionTextPx <= key.sidePx * .17f)
+                assertTrue(case, key.digitTextPx + key.captionTextPx < key.sidePx)
+            }
+        // Roomy phones get the large 88dp key instead of empty space; short ones shrink to fit.
+        assertEquals((88 * 2.625f).toInt(), KeypadKeyGeometry.metrics((379 * 2.625f).toInt(), (540 * 2.625f).toInt(), 2.625f, 1f).sidePx)
+        assertTrue(KeypadKeyGeometry.metrics(1000, 600, 2.625f, 1f).sidePx < KeypadKeyGeometry.metrics(1000, 1400, 2.625f, 1f).sidePx)
+        // Unknown height falls back to the width-based size.
+        assertEquals(KeypadKeyGeometry.metrics(1080, 2.75f, 1f), KeypadKeyGeometry.metrics(1080, 0, 2.75f, 1f))
+    }
+
     @Test fun retiredSheetEventsCannotTouchTheCurrentSheetsDraft() {
         val oldSheet = Any()
         val currentSheet = Any()

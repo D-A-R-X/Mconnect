@@ -1,15 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- My Work keypad (layout from Airix AX-295). MMS: no line status / presence; Call opens
-     the MMS dialer with the number filled in (MyWorkKeypadController). -->
+     the MMS dialer with the number filled in (MyWorkKeypadController).
+     Full page: nothing on the keypad scrolls. The number field and the four key rows
+     share the height left above the Call footer, and the controller sizes the keys to
+     fit it (KeypadKeyGeometry). Only Recents scrolls. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
-    android:layout_width="match_parent" android:layout_height="wrap_content"
-    android:orientation="vertical" android:padding="16dp" android:clipToOutline="true"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="vertical" android:paddingHorizontal="16dp" android:paddingTop="8dp"
+    android:clipToOutline="true"
     android:background="@drawable/bg_my_work_keypad_surface">
-    <androidx.core.widget.NestedScrollView android:id="@+id/keypadScroll"
-        android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
-        android:fillViewport="true" android:overScrollMode="ifContentScrolls">
-        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
     <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:gravity="center_vertical">
         <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
             android:text="Keypad" android:fontFamily="@font/inter_semibold" android:textSize="18sp" android:textColor="?attr/colorForegroundPrimary" />
@@ -23,68 +23,72 @@
     </LinearLayout>
     <com.google.android.material.button.MaterialButtonToggleGroup
         android:id="@+id/keypadModes" android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:layout_marginVertical="8dp" android:padding="4dp" android:background="@drawable/bg_my_work_keypad_panel"
+        android:layout_marginTop="4dp" android:padding="4dp" android:background="@drawable/bg_my_work_keypad_panel"
         app:singleSelection="true" app:selectionRequired="true"
         app:checkedButton="@id/keypadMode">
         <com.google.android.material.button.MaterialButton android:id="@+id/keypadMode"
             style="?attr/materialButtonOutlinedStyle" android:layout_width="0dp" android:layout_height="wrap_content"
-            android:layout_weight="1" android:minHeight="48dp" android:text="Keypad"
+            android:layout_weight="1" android:minHeight="44dp" android:text="Keypad"
             android:textAllCaps="false" android:letterSpacing="0" app:iconSize="20dp"
             android:textAppearance="@style/TextAppearance.Mconnect.Label" app:strokeWidth="0dp" app:cornerRadius="8dp"
             android:contentDescription="Keypad" app:icon="@drawable/ic_dialer_dialpad" app:iconGravity="textStart" />
         <com.google.android.material.button.MaterialButton android:id="@+id/keypadRecents"
             style="?attr/materialButtonOutlinedStyle" android:layout_width="0dp" android:layout_height="wrap_content"
-            android:layout_weight="1" android:minHeight="48dp" android:text="Recents"
+            android:layout_weight="1" android:minHeight="44dp" android:text="Recents"
             android:textAllCaps="false" android:letterSpacing="0" app:iconSize="20dp"
             android:textAppearance="@style/TextAppearance.Mconnect.Label" app:strokeWidth="0dp" app:cornerRadius="8dp"
             android:contentDescription="Recent calls" app:icon="@drawable/ic_dialer_history" app:iconGravity="textStart" />
     </com.google.android.material.button.MaterialButtonToggleGroup>
+    <!-- Airix-only line presence; MMS has no agent Available/Break state, so it stays hidden. -->
+    <LinearLayout android:id="@+id/keypadPresence" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_marginTop="10dp" android:visibility="gone">
+        <com.google.android.material.button.MaterialButton android:id="@+id/keypadAvailable"
+            style="@style/Widget.Mconnect.Button.Secondary" android:layout_width="0dp" android:layout_height="wrap_content" android:minHeight="44dp" android:layout_weight="1" android:text="Available" />
+        <com.google.android.material.button.MaterialButton android:id="@+id/keypadBreak"
+            style="@style/Widget.Mconnect.Button.Secondary" android:layout_width="0dp" android:layout_height="wrap_content" android:minHeight="44dp" android:layout_weight="1" android:text="Break" />
+    </LinearLayout>
     <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal"
-        android:gravity="top" android:padding="12dp" android:layout_marginVertical="8dp"
+        android:gravity="top" android:paddingHorizontal="12dp" android:paddingVertical="10dp" android:layout_marginTop="10dp"
         android:background="@drawable/bg_my_work_keypad_panel">
-        <ImageView android:layout_width="20dp" android:layout_height="20dp" android:layout_marginEnd="8dp"
+        <ImageView android:layout_width="18dp" android:layout_height="18dp" android:layout_marginEnd="8dp"
             android:src="@drawable/ic_info_circle_blue" app:tint="?attr/colorForegroundSecondary"
             android:importantForAccessibility="no" android:contentDescription="@null" />
-            <TextView android:id="@+id/keypadStatus" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"
-                android:textAppearance="@style/TextAppearance.Mconnect.BodySmall"
-                android:textColor="?attr/colorForegroundSecondary" android:accessibilityLiveRegion="polite" />
+        <TextView android:id="@+id/keypadStatus" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"
+            android:textAppearance="@style/TextAppearance.Mconnect.BodySmall"
+            android:textColor="?attr/colorForegroundSecondary" android:accessibilityLiveRegion="polite" />
     </LinearLayout>
-            <com.google.android.material.button.MaterialButton android:id="@+id/keypadRefresh"
-                style="@style/Widget.Mconnect.Button.Secondary" android:layout_width="match_parent" android:layout_height="wrap_content"
-                android:text="Check after web sign-out" android:visibility="gone" />
-            <LinearLayout android:id="@+id/keypadPresence" android:layout_width="match_parent" android:layout_height="wrap_content"
-                android:visibility="gone">
-                <com.google.android.material.button.MaterialButton android:id="@+id/keypadAvailable"
-                    style="@style/Widget.Mconnect.Button.Secondary" android:layout_width="0dp" android:layout_height="wrap_content" android:minHeight="44dp" android:layout_weight="1" android:text="Available" />
-                <com.google.android.material.button.MaterialButton android:id="@+id/keypadBreak"
-                    style="@style/Widget.Mconnect.Button.Secondary" android:layout_width="0dp" android:layout_height="wrap_content" android:minHeight="44dp" android:layout_weight="1" android:text="Break" />
-            </LinearLayout>
-        <LinearLayout android:id="@+id/keypadBody" android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:layout_weight="1" android:orientation="vertical" android:gravity="center_vertical">
-            <LinearLayout android:id="@+id/keypadEntry" android:layout_width="match_parent"
-                android:layout_height="wrap_content" android:orientation="vertical">
+    <com.google.android.material.button.MaterialButton android:id="@+id/keypadRefresh"
+        style="@style/Widget.Mconnect.Button.Secondary" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_marginTop="8dp" android:text="Check after web sign-out" android:visibility="gone" />
+    <FrameLayout android:id="@+id/keypadBody" android:layout_width="match_parent" android:layout_height="0dp"
+        android:layout_weight="1">
+        <LinearLayout android:id="@+id/keypadEntry" android:layout_width="match_parent"
+            android:layout_height="match_parent" android:orientation="vertical">
             <EditText android:id="@+id/keypadNumber" android:layout_width="match_parent" android:layout_height="wrap_content"
-                android:minHeight="64dp" android:paddingVertical="12dp" android:background="@android:color/transparent"
+                android:minHeight="56dp" android:paddingVertical="8dp" android:background="@android:color/transparent"
                 android:gravity="center" android:fontFamily="@font/inter_regular" android:textSize="22sp"
                 android:textColor="?attr/colorForegroundPrimary" android:textColorHint="?attr/colorForegroundSecondary" android:hint="Enter number" android:maxLines="1"
                 android:singleLine="true" android:inputType="phone" android:importantForAutofill="no"
                 android:imeOptions="flagNoExtractUi" android:contentDescription="Phone number" />
             <TextView android:id="@+id/keypadMatchStatus" android:layout_width="match_parent"
-                android:layout_height="wrap_content" android:paddingVertical="8dp"
+                android:layout_height="wrap_content" android:paddingBottom="4dp" android:gravity="center"
                 android:textAppearance="@style/TextAppearance.Mconnect.LabelSmall"
                 android:textColor="?attr/colorForegroundSecondary" android:accessibilityLiveRegion="polite" />
             <LinearLayout android:id="@+id/keypadMatches" android:layout_width="match_parent"
                 android:layout_height="wrap_content" android:orientation="vertical" />
-            <LinearLayout android:id="@+id/keypadKeys" android:layout_width="match_parent" android:layout_height="wrap_content"
-                android:layout_marginTop="12dp" android:orientation="vertical" />
-            </LinearLayout>
+            <!-- Four weighted rows; key circles are sized to fit (see buildKeys). -->
+            <LinearLayout android:id="@+id/keypadKeys" android:layout_width="match_parent" android:layout_height="0dp"
+                android:layout_weight="1" android:layout_marginTop="4dp" android:orientation="vertical" />
+        </LinearLayout>
+        <androidx.core.widget.NestedScrollView android:id="@+id/keypadRecentScroll"
+            android:layout_width="match_parent" android:layout_height="match_parent"
+            android:overScrollMode="ifContentScrolls" android:visibility="gone">
             <LinearLayout android:id="@+id/keypadRecentList" android:layout_width="match_parent" android:layout_height="wrap_content"
-                android:orientation="vertical" android:visibility="gone" />
-        </LinearLayout>
-        </LinearLayout>
-    </androidx.core.widget.NestedScrollView>
+                android:orientation="vertical" />
+        </androidx.core.widget.NestedScrollView>
+    </FrameLayout>
     <View android:layout_width="match_parent" android:layout_height="1dp" android:background="?attr/colorBorderLight" />
-    <FrameLayout android:id="@+id/keypadCallControls" android:layout_width="match_parent" android:layout_height="76dp">
+    <FrameLayout android:id="@+id/keypadCallControls" android:layout_width="match_parent" android:layout_height="80dp">
         <ImageButton android:id="@+id/keypadHide" android:layout_width="48dp" android:layout_height="48dp" android:layout_gravity="start|center_vertical"
             android:src="@drawable/ic_dialer_dialpad" android:background="?attr/selectableItemBackgroundBorderless" app:tint="?attr/colorForegroundPrimary" android:contentDescription="Hide keypad" />
         <ImageButton android:id="@+id/keypadCall" android:layout_width="64dp" android:layout_height="64dp" android:layout_gravity="center"
