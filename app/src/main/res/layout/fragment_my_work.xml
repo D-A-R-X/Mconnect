@@ -328,5 +328,5 @@
         android:id="@+id/myWorkKeypadFab" android:layout_width="wrap_content" android:layout_height="wrap_content"
         android:layout_gravity="bottom|end" android:layout_margin="20dp" android:layout_marginBottom="92dp"
         android:src="@drawable/ic_dialer_dialpad" android:contentDescription="Open keypad"
-        app:backgroundTint="?attr/colorAccentPrimary" app:tint="?attr/colorForegroundInverse" />
+        app:backgroundTint="?attr/colorButtonPrimary" app:tint="?attr/colorForegroundInverse" />
 </FrameLayout>
