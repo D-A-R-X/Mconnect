@@ -562,6 +562,7 @@ class HrDashboardFragment : Fragment() {
                         updateOnDutyButtonUi()
                         startLiveTodayTicker(state.firstPunchInIso)
                         updateHeaderTexts(true)
+                        updateLocationSharingStatus(clockedIn = true)
                         if (state.startedAtGate && state.hasOpenPunchNow) {
                             val badgedAt = state.firstPunchInIso?.let(::formatIsoTime)
                             binding.tvAttendanceHeaderSubtitle.text =
@@ -587,6 +588,7 @@ class HrDashboardFragment : Fragment() {
                         stopLiveTodayTicker()
                         updateHeaderTexts(false)
                         scheduleMidnightRefresh()
+                        updateLocationSharingStatus(clockedIn = false, clockedOut = true)
                     } else {
                         // On-duty is intentionally NOT cleared here (see the
                         // clocked-out branch above). The not-clocked-in render
@@ -596,6 +598,7 @@ class HrDashboardFragment : Fragment() {
                         binding.clockedInButtonGroup.visibility = View.GONE
                         binding.btnOnDutyDisabled.isEnabled = !state.isSubmitting
                         stopLiveTodayTicker()
+                        updateLocationSharingStatus(clockedIn = false)
                         // Title + subtitle + Dynamic Island handled
                         // centrally by updateHeaderTexts; reset the
                         // button drawable + hide the fence status line
@@ -681,6 +684,30 @@ class HrDashboardFragment : Fragment() {
                 pill.visibility = View.GONE
             }
             .start()
+    }
+
+    /**
+     * In-app disclosure of GeoTrack location sharing, next to the clock
+     * buttons. Google Play's foreground-service policy needs location
+     * tracking to be started by the user and visible while it runs. The
+     * ongoing notification covers "visible"; this line tells the staff
+     * member, at the button that starts and stops it, that Clock In starts
+     * sharing and Clock Out ends it. Shown only to geo-tracked staff, so
+     * nobody whose tracking is off is told otherwise. Display only: it
+     * starts or stops nothing.
+     */
+    private fun updateLocationSharingStatus(clockedIn: Boolean, clockedOut: Boolean = false) {
+        val b = _binding ?: return
+        if (!session.geoTrackingEnabled) {
+            b.tvLocationSharingStatus.visibility = View.GONE
+            return
+        }
+        b.tvLocationSharingStatus.text = when {
+            clockedIn -> "Location sharing is on · it stops when you clock out"
+            clockedOut -> "Location sharing stopped when you clocked out"
+            else -> "Clocking in shares your location until you clock out"
+        }
+        b.tvLocationSharingStatus.visibility = View.VISIBLE
     }
 
     private fun updateHeaderTexts(isClockedIn: Boolean, animateDynamicIsland: Boolean = false) {

@@ -477,6 +477,27 @@
                         android:textColor="#FFFFFF"
                         android:textSize="14sp" />
                 </LinearLayout>
+
+                <!-- Location-sharing disclosure for geo-tracked staff (Play
+                     foreground-service policy: tracking must be started by the
+                     user and visible while it runs). Before clock-in it says
+                     that Clock In starts sharing; while clocked in it says that
+                     sharing is on and ends at Clock Out. HrDashboardFragment
+                     sets the text and visibility. -->
+                <TextView
+                    android:id="@+id/tvLocationSharingStatus"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:drawablePadding="6dp"
+                    android:gravity="center"
+                    android:textAppearance="@style/TextAppearance.Mconnect.BodySmall"
+                    android:textColor="?attr/colorForegroundSecondary"
+                    android:visibility="gone"
+                    app:drawableStartCompat="@drawable/ic_location_pin"
+                    app:drawableTint="?attr/colorForegroundSecondary"
+                    tools:text="Location sharing is on · it stops when you clock out"
+                    tools:visibility="visible" />
             </LinearLayout>
 
             <LinearLayout
