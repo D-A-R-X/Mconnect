@@ -4,6 +4,8 @@ import com.manjugroups.m_connect.ui.common.toastSafe
 
 import android.graphics.Color
 import android.graphics.BitmapFactory
+import android.graphics.Rect
+import com.manjugroups.m_connect.ui.common.hideKeyboard
 import android.os.Build
 import android.os.Bundle
 import android.view.LayoutInflater
@@ -76,12 +78,24 @@ class SelfieClockInDetailFragment : Fragment() {
         session = SessionManager(requireContext())
 
         val extraBottomSpacingPx = (8 * resources.displayMetrics.density).toInt()
+        // Edge-to-edge (targetSdk 35+) means adjustResize no longer shrinks the
+        // window for the keyboard, so pad by the keyboard as well as the nav
+        // bar: the Clock In button then sits above the keyboard and the notes
+        // field scrolls into view while it is being typed in.
         ViewCompat.setOnApplyWindowInsetsListener(binding.root) { root, insets ->
-            val bottomInset = insets.getInsets(WindowInsetsCompat.Type.systemBars()).bottom
-            root.updatePadding(bottom = bottomInset + extraBottomSpacingPx)
+            val navBottom = insets.getInsets(WindowInsetsCompat.Type.systemBars()).bottom
+            val imeBottom = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
+            root.updatePadding(bottom = maxOf(navBottom, imeBottom) + extraBottomSpacingPx)
+            val notes = _binding?.etClockInNotes
+            if (imeBottom > 0 && notes?.hasFocus() == true) {
+                notes.post { notes.requestRectangleOnScreen(Rect(0, 0, notes.width, notes.height), false) }
+            }
             insets
         }
         ViewCompat.requestApplyInsets(binding.root)
+        // Open with the keyboard closed (a previous screen's focus can carry it
+        // over); it only appears when the staff taps the notes field.
+        hideKeyboard()
         bindCapturedData()
         collectSubmissionState()
         collectEvents()
@@ -105,6 +119,7 @@ class SelfieClockInDetailFragment : Fragment() {
             if (flowViewModel.uiState.value.isSubmitting) return@setOnClickListener
             val file = photoPath?.let(::File)
             val remarks = binding.etClockInNotes.text?.toString()?.trim()
+            hideKeyboard()
             if (mode == PunchMode.PUNCH_IN) {
                 flowViewModel.punchIn(
                     token = session.bearerToken,

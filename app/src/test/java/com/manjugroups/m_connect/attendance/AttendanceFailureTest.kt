@@ -87,6 +87,21 @@ class AttendanceFailureTest {
             AttendanceFailure.serverMessage("Outside the allowed attendance location."))
     }
 
+    @Test fun backendCapacityTextBecomesPlainBusyMessage() {
+        val capacity = "Too many concurrent requests. Your backend is limited to 0 concurrent mutations. " +
+            "To get more resources, upgrade to Convex Pro. If you are already on Convex Pro, please contact support."
+        // The failed-envelope path ({"success":false,"error":...} read by the view model).
+        assertEquals(AttendanceFailure.SERVER_BUSY, AttendanceFailure.serverMessage(capacity))
+        // The HTTP-exception path (500 with the same body).
+        assertEquals(
+            AttendanceFailure.Rejected(AttendanceFailure.SERVER_BUSY),
+            AttendanceFailure.route(http(500, """{"success":false,"error":"$capacity"}""")),
+        )
+        // Real business messages are untouched.
+        assertEquals("You have already clocked in today.",
+            AttendanceFailure.serverMessage("You have already clocked in today."))
+    }
+
     @Test fun backendDiagnosticsAreNotUserFacingInHttpOrFailedEnvelopes() {
         listOf(
             "Uncaught ReferenceError: checkStaffEscalationPenalty is not defined",

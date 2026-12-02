@@ -29,7 +29,8 @@ internal sealed interface AttendanceFailure {
     }
 
     companion object {
-        const val UNCONFIRMED = "Could not confirm your punch. Check today's attendance before trying again. Contact HR if it is still missing."
+        const val SERVER_BUSY = "The server is busy right now, so this punch wasn't recorded. Try again in a minute."
+        const val UNCONFIRMED ="Could not confirm your punch. Check today's attendance before trying again. Contact HR if it is still missing."
 
         /** The server's (or our own) message for a punch that is already recorded, if it is one. */
         fun alreadyRecorded(text: String?): AlreadyRecorded? = when {
@@ -69,6 +70,9 @@ internal sealed interface AttendanceFailure {
 
         fun serverMessage(detail: String?, status: Int? = null): String {
             val message = detail?.trim()?.takeIf { it.isNotEmpty() && it.length <= 400 }
+            // The backend platform describing its own limits ("Too many concurrent
+            // requests … upgrade to Convex Pro") is not for staff: say it plainly.
+            if (com.manjugroups.m_connect.network.ApiErrors.isInfrastructureText(detail)) return SERVER_BUSY
             if (message != null && !diagnostic.containsMatchIn(message)) return message
             // The backend wraps these in "Uncaught Error: ... at ..." (HTTP 500);
             // keep their meaning instead of the generic unconfirmed text.
