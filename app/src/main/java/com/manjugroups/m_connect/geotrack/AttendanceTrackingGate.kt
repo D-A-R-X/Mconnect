@@ -48,6 +48,14 @@ object AttendanceTrackingGate {
     fun mayContinueTracking(openSession: Boolean?): Boolean = openSession != false
 
     /**
+     * A running service has outlived the India day it verified (MMS-342):
+     * device-state reports must stop it, not queue events for the new day.
+     * Not yet verified (null, start-up) never counts as rolled over.
+     */
+    fun dayRolledOver(verifiedDay: String?, today: String): Boolean =
+        !verifiedDay.isNullOrBlank() && verifiedDay != today
+
+    /**
      * Resolve the live attendance state from both representations returned by
      * the attendance APIs. Some responses contain the canonical open session
      * row before their denormalized `hasOpenSession` flag catches up.

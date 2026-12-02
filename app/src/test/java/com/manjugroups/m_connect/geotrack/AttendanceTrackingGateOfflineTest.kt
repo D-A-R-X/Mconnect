@@ -7,6 +7,16 @@ import org.junit.Test
 class AttendanceTrackingGateOfflineTest {
     private val today = "2026-11-05"
 
+    @Test fun deviceStateReportsStopOnlyOnceTheVerifiedDayHasPassed() {
+        // MMS-342: a dozing phone wakes after midnight still running yesterday's shift.
+        assertTrue(AttendanceTrackingGate.dayRolledOver("2026-11-04", today))
+        // Same day: report normally.
+        assertFalse(AttendanceTrackingGate.dayRolledOver(today, today))
+        // Not verified yet (service start-up): never stop a fresh clock-in.
+        assertFalse(AttendanceTrackingGate.dayRolledOver(null, today))
+        assertFalse(AttendanceTrackingGate.dayRolledOver("", today))
+    }
+
     @Test fun anOpenSessionAlwaysStarts() {
         assertTrue(AttendanceTrackingGate.mayStartTrackingOffline(true, false, null, today))
     }

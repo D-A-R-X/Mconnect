@@ -1142,6 +1142,25 @@ class GeoTrackService : Service() {
         return AttendanceDayBoundary.dateKey() == verifiedDay
     }
 
+    /**
+     * True once the India date has moved past the day this service verified
+     * (MMS-342). The midnight stop below runs on delay(), which pauses in deep
+     * sleep, so a dozing phone could wake hours after midnight still "tracking"
+     * and queue a night of NETWORK_OFFLINE / tamper reports. False before the
+     * day is verified at start-up, so a fresh clock-in is never stopped.
+     */
+    private fun attendanceDayRolledOver(): Boolean =
+        com.manjugroups.m_connect.geotrack.AttendanceTrackingGate.dayRolledOver(
+            verifiedAttendanceDay, AttendanceDayBoundary.dateKey(),
+        )
+
+    /** Stops tracking instead of queueing a device-state report for a day that has ended. */
+    private suspend fun stopIfAttendanceDayEnded(): Boolean {
+        if (!attendanceDayRolledOver()) return false
+        stopForClosedAttendance("India attendance day ended")
+        return true
+    }
+
     private fun scheduleAttendanceDayBoundaryStop() {
         attendanceDayBoundaryJob?.cancel()
         val verifiedDay = verifiedAttendanceDay ?: return
@@ -1554,6 +1573,7 @@ class GeoTrackService : Service() {
     }
 
     private suspend fun reportTamper(eventType: String, occurredAt: Long = System.currentTimeMillis()) {
+        if (stopIfAttendanceDayEnded()) return
         try {
             val throttled = eventType == "GPS_DISABLED" ||
                 eventType == "AIRPLANE_MODE_ON" ||
@@ -1690,6 +1710,7 @@ class GeoTrackService : Service() {
     }
 
     private suspend fun reportNetworkOffline(now: Long) {
+        if (stopIfAttendanceDayEnded()) return
         offlineReported.set(true)
         GeoTrackEventQueue.enqueueDistinct(
             this,
@@ -1710,6 +1731,7 @@ class GeoTrackService : Service() {
         if (startedAt <= 0L) return
         // A blip that never became a reported outage needs no "back online".
         if (!offlineReported.getAndSet(false)) return
+        if (stopIfAttendanceDayEnded()) return
         val now = System.currentTimeMillis()
         GeoTrackEventQueue.enqueue(
             this,
