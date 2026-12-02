@@ -1454,6 +1454,23 @@ interface ApiService {
         @Query("bookingDate") bookingDate: String? = null,
     ): BookingPlotPrefillResponse
 
+    /** Booking source auto-mapping (web booking form parity). A 5xx or a
+     *  network error means the lookup failed: Send for approval is blocked. */
+    @GET("api/bookings/visit-source")
+    suspend fun getBookingVisitSource(
+        @Header("Authorization") token: String,
+        @Query("phone") phone: String,
+        @Query("leadId") leadId: String? = null,
+        @Query("siteVisitId") siteVisitId: String? = null,
+        @Query("cpVisitId") cpVisitId: String? = null,
+    ): BookingVisitSourceResponse
+
+    @GET("api/bookings/client-source-options")
+    suspend fun getBookingClientSourceOptions(
+        @Header("Authorization") token: String,
+        @Query("projectId") projectId: String? = null,
+    ): BookingClientSourceOptionsResponse
+
     @GET("api/bookings/conversion-prefill")
     suspend fun getBookingConversionPrefill(
         @Header("Authorization") token: String,
@@ -4137,6 +4154,55 @@ data class BookingPlotPrefillResponse(
     val error: String? = null,
 )
 
+/** GET /api/bookings/visit-source: `source` is null when the number has no
+ *  lead / SV / CP history (web bookings.getVisitSourceByPhone). */
+data class BookingVisitSourceResponse(
+    val success: Boolean,
+    val source: BookingVisitSource? = null,
+    val error: String? = null,
+)
+
+data class BookingVisitSource(
+    val hasVisit: Boolean = false,
+    /** "site_visit" | "client_place_visit" | "lead_only" */
+    val visitType: String? = null,
+    val siteVisitId: String? = null,
+    val cpVisitId: String? = null,
+    val leadId: String? = null,
+    val projectId: String? = null,
+    val projectName: String? = null,
+    val plotId: String? = null,
+    val plotNo: String? = null,
+    val visitDate: String? = null,
+    val clientSource: String? = null,
+    val clientSourceName: String? = null,
+    val clientSourceMobile: String? = null,
+    val primaryCampaign: String? = null,
+    val secondaryCampaign: String? = null,
+    val lmoName: String? = null,
+    val handledByName: String? = null,
+    val svName: String? = null,
+    val svMobileNo: String? = null,
+    val originalStaff: BookingOriginalStaffSeeds? = null,
+)
+
+/** Convex staff _ids for the five Original Staff slots. */
+data class BookingOriginalStaffSeeds(
+    val avp: String? = null,
+    val gm: String? = null,
+    val seniorManager: String? = null,
+    val bdo: String? = null,
+    val telecaller: String? = null,
+)
+
+/** GET /api/bookings/client-source-options: the web form's Client Source list. */
+data class BookingClientSourceOptionsResponse(
+    val success: Boolean,
+    val options: List<String>? = null,
+    val campaignOptions: List<String>? = null,
+    val error: String? = null,
+)
+
 // ── Marketing: Bookings (KOS-52) ────────────────────────────────────────────
 // Mobile sends only the fields the booking picker collects. plotId is always
 // included when the user selected an inventory unit — server-side validator
@@ -4204,6 +4270,8 @@ data class CreateBookingRequest(
     val clientSource: String? = null,
     val clientSourceName: String? = null,
     val clientSourceMobile: String? = null,
+    // "Platform / Secondary" (META, GOOGLE, ...): sent only for a campaign source.
+    val secondaryCampaign: String? = null,
     val referralBenefit: String? = null,
     val bookingCost: Double? = null,
     val guidelineValue: Double? = null,

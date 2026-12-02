@@ -37,6 +37,7 @@ import com.manjugroups.m_connect.util.EditableTimeFormat
 import com.manjugroups.m_connect.auth.SessionManager
 import com.manjugroups.m_connect.network.ApiService
 import com.manjugroups.m_connect.network.BookingExchangeSource
+import com.manjugroups.m_connect.network.BookingVisitSource
 import com.manjugroups.m_connect.network.CancelCpVisitRequest
 import com.manjugroups.m_connect.util.ongoingOnly
 import com.manjugroups.m_connect.network.BookingPlotPrefillResponse
@@ -67,7 +68,9 @@ import com.manjugroups.m_connect.ui.common.bookingMobileNumber
 import com.manjugroups.m_connect.ui.common.preferredCpClientName
 import com.manjugroups.m_connect.ui.common.preferredCpClientPhone
 import com.manjugroups.m_connect.ui.marketing.bookings.BookingCalc
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -632,6 +635,34 @@ class CompleteCpVisitBottomSheet : BottomSheetDialogFragment() {
     private var groupBookSiteVisit: View? = null
     private var etBookSvName: EditText? = null
     private var etBookSvMobile: EditText? = null
+    private var groupBookSecondaryCampaign: View? = null
+    private var etBookSecondaryCampaign: EditText? = null
+    private var rowBookVisitSourceStatus: View? = null
+    private var tvBookVisitSourceStatus: TextView? = null
+
+    // Booking source auto-mapping (web booking form parity, see BookingSourceRules).
+    // Client Source list from /api/bookings/client-source-options; null = use the fallback.
+    private var bookingClientSourceOptions: List<String>? = null
+    private var bookingCampaignOptions: List<String> = emptyList()
+    private var bookingClientSourceOptionsKey: String? = null
+    // Which source/staff values were filled automatically vs edited by hand.
+    private val bookingSourcePrefill = BookingSourceRules.AutoPrefill()
+    // Customer-mobile lookup and the SV-mobile lookup (rule 4).
+    private val customerVisitLookup = VisitSourceLookup()
+    private val svVisitLookup = VisitSourceLookup()
+    private var activeVisitSource: BookingVisitSource? = null
+    private var lastDifferentSvMobile: Boolean = false
+    // True while a lookup result is written into the form, so those writes
+    // don't count as manual edits.
+    private var applyingVisitSource: Boolean = false
+
+    private class VisitSourceLookup {
+        var key: String? = null
+        var job: Job? = null
+        var loading: Boolean = false
+        var failed: Boolean = false
+        var source: BookingVisitSource? = null
+    }
 
     // Charges
     private var etChargeBookingCost: EditText? = null
@@ -838,6 +869,7 @@ class CompleteCpVisitBottomSheet : BottomSheetDialogFragment() {
     // found. Drives whether the edit-push fires on submit.
     private var prefilledLeadId: String? = null
     private var lastLookedUpBookingPhone: String? = null
+    private var bookingClientLookupJob: Job? = null
 
     // Last 6-digit pincode we successfully enriched. Without this the
     // TextWatcher would re-fire `/api/pincode` on every keystroke past
@@ -1073,6 +1105,9 @@ class CompleteCpVisitBottomSheet : BottomSheetDialogFragment() {
         // the Booking outcome tab so the user is creating a booking
         // from scratch, not recording an outcome against a visit.
         if (isStandaloneBookingMode) applyStandaloneBookingMode()
+        // Booking source auto-mapping: Client Source list + the visit lock.
+        loadClientSourceOptions()
+        renderClientSourceLock()
         // The centre outcome-picker is triggered from onCreateDialog's show
         // listener (after the sheet window is fully attached) so the dialog
         // sits ON TOP of the sheet rather than being covered by it.
@@ -1615,7 +1650,15 @@ class CompleteCpVisitBottomSheet : BottomSheetDialogFragment() {
                 }
                 val raw = s?.toString()?.trim().orEmpty()
                 val digits = raw.filter { it.isDigit() }.takeLast(10)
-                if (digits.length < 10 || digits == lastLookedUpBookingPhone) return
+                if (digits.length < 10) {
+                    // Drop the visit-source result of the previous number.
+                    refreshVisitSourceLookups()
+                    return
+                }
+                if (digits == lastLookedUpBookingPhone) {
+                    if (bookingClientLookupJob?.isActive != true) refreshVisitSourceLookups()
+                    return
+                }
                 lastLookedUpBookingPhone = digits
                 lookupAndPrefillClientByPhone(digits)
             }
@@ -1703,6 +1746,7 @@ class CompleteCpVisitBottomSheet : BottomSheetDialogFragment() {
         etBookSvMobile = view.findViewById(R.id.etBookSvMobile)
         tvPlotPrefillStatus = view.findViewById(R.id.tvPlotPrefillStatus)
         tvConversionPrefillStatus = view.findViewById(R.id.tvConversionPrefillStatus)
+        bindBookingSourceFields(view)
     }
 
     private fun bindChargesFields(view: View) {
@@ -2075,9 +2119,12 @@ class CompleteCpVisitBottomSheet : BottomSheetDialogFragment() {
                 "Select Booking Type",
                 listOf("NEW", "CONVERSION", "EXCHANGE", "INTERNAL EXCHANGE"),
             ) {
+                val wasMappedInternalExchange = isMappedInternalExchange()
                 clearBookingTypeSpecificState()
                 tvBookType?.text = it
                 refreshBookingTypeSections()
+                // A mapped Internal Exchange skips the visit source (web parity).
+                if (isMappedInternalExchange() != wasMappedInternalExchange) applyVisitSource()
             }
         }
         view?.findViewById<View>(R.id.rowBookConversionSource)?.setOnClickListener {
@@ -2088,6 +2135,7 @@ class CompleteCpVisitBottomSheet : BottomSheetDialogFragment() {
         view?.findViewById<View>(R.id.rowBookExchangeSource)?.setOnClickListener {
             bookExchangeManualEntry = !bookExchangeManualEntry
             refreshBookingTypeSections()
+            if (textOrNull(tvBookType?.text) == "INTERNAL EXCHANGE") applyVisitSource()
             scheduleDraftPushIfActive()
         }
         view?.findViewById<View>(R.id.rowBookExchangeLinkedProperty)?.setOnClickListener {
@@ -2168,17 +2216,21 @@ class CompleteCpVisitBottomSheet : BottomSheetDialogFragment() {
             override fun afterTextChanged(s: Editable?) = updateExchangeBalance()
         })
         view?.findViewById<View>(R.id.rowBookSource)?.setOnClickListener {
-            picker(
-                "Select Client Source",
-                listOf(
-                    "Direct / Walk-in",
-                    "Reference",
-                    "Channel Partner",
-                    "Site Visit",
-                    "Online / Social Media",
-                    "Other",
-                ),
-            ) { tvBookSource?.text = it }
+            if (isClientSourceLocked()) return@setOnClickListener
+            // Web parity: the server list (project campaigns included), else
+            // the static list plus "Client Place (CP)".
+            loadClientSourceOptions {
+                picker(
+                    "Select Client Source",
+                    BookingSourceRules.clientSourceOptions(
+                        bookingClientSourceOptions,
+                        textOrNull(tvBookSource?.text),
+                    ),
+                ) {
+                    bookingSourcePrefill.markEdited(SOURCE_KEY_CLIENT_SOURCE, it)
+                    tvBookSource?.text = it
+                }
+            }
         }
         view?.findViewById<View>(R.id.rowBookDate)?.setOnClickListener {
             // Web parity: today back to 7 days; super admins may go further back.
@@ -2221,11 +2273,13 @@ class CompleteCpVisitBottomSheet : BottomSheetDialogFragment() {
             bookIsAgainstVisit = YesNo.YES
             refreshBookingRadios()
             groupBookSiteVisit?.visibility = View.VISIBLE
+            refreshVisitSourceLookups()
         }
         view?.findViewById<View>(R.id.rowBookVisitNo)?.setOnClickListener {
             bookIsAgainstVisit = YesNo.NO
             refreshBookingRadios()
             groupBookSiteVisit?.visibility = View.GONE
+            refreshVisitSourceLookups()
         }
         view?.findViewById<View>(R.id.rowBookDuplicate)?.setOnClickListener {
             bookDuplicate = !bookDuplicate
@@ -2336,19 +2390,29 @@ class CompleteCpVisitBottomSheet : BottomSheetDialogFragment() {
 
         // Staff pickers + radio
         view?.findViewById<View>(R.id.rowStaffAvp)?.setOnClickListener {
-            pickBookingStaff("Select AVP", "avp") { bookingStaffAvp = it; tvStaffAvp?.text = it.name ?: "Selected" }
+            pickBookingStaff("Select AVP", "avp") {
+                setOriginalStaff(BookingSourceRules.OriginalStaffRole.AVP, it, manual = true)
+            }
         }
         view?.findViewById<View>(R.id.rowStaffGm)?.setOnClickListener {
-            pickBookingStaff("Select GM", "gm") { bookingStaffGm = it; tvStaffGm?.text = it.name ?: "Selected" }
+            pickBookingStaff("Select GM", "gm") {
+                setOriginalStaff(BookingSourceRules.OriginalStaffRole.GM, it, manual = true)
+            }
         }
         view?.findViewById<View>(R.id.rowStaffSm)?.setOnClickListener {
-            pickBookingStaff("Select Senior Manager", "seniorManager") { bookingStaffSm = it; tvStaffSm?.text = it.name ?: "Selected" }
+            pickBookingStaff("Select Senior Manager", "seniorManager") {
+                setOriginalStaff(BookingSourceRules.OriginalStaffRole.SENIOR_MANAGER, it, manual = true)
+            }
         }
         view?.findViewById<View>(R.id.rowStaffBdo)?.setOnClickListener {
-            pickBookingStaff("Select BDO", "bdo") { bookingStaffBdo = it; tvStaffBdo?.text = it.name ?: "Selected" }
+            pickBookingStaff("Select BDO", "bdo") {
+                setOriginalStaff(BookingSourceRules.OriginalStaffRole.BDO, it, manual = true)
+            }
         }
         view?.findViewById<View>(R.id.rowStaffTelecaller)?.setOnClickListener {
-            pickBookingStaff("Select Telecaller", "telecaller") { bookingStaffTelecaller = it; tvStaffTelecaller?.text = it.name ?: "Selected" }
+            pickBookingStaff("Select Telecaller", "telecaller") {
+                setOriginalStaff(BookingSourceRules.OriginalStaffRole.TELECALLER, it, manual = true)
+            }
         }
         // Discount Approved By is a STAFF picker (web sends the staff _id), not a
         // free-text name. Make the field a tap-to-pick display + store the staff.
@@ -3314,6 +3378,16 @@ class CompleteCpVisitBottomSheet : BottomSheetDialogFragment() {
                 return
             }
             if (staffSaveAs == SaveAs.CONFIRMED) {
+                // A failed / in-flight visit-source lookup must not silently
+                // become a manual source. Save Draft stays available (web parity).
+                visitSourceApprovalBlockMessage()?.let { message ->
+                    if (visitSourceLookupFailed()) {
+                        bookingSub = BookingSub.BOOKING
+                        renderState()
+                    }
+                    showError(message)
+                    return
+                }
                 val bookingCost = numberOrNull(etChargeBookingCost?.text)
                 val advanceAmount = numberOrNull(etPayAdvanceAmount?.text)
                 val missing = confirmationMissingFields(bookingCost, advanceAmount)
@@ -3565,7 +3639,9 @@ class CompleteCpVisitBottomSheet : BottomSheetDialogFragment() {
     }
 
     private fun lookupAndPrefillClientByPhone(phone: String) {
-        viewLifecycleOwner.lifecycleScope.launch {
+        // Booking source auto-mapping runs once the lead lookup has settled,
+        // so the visit-source call carries the linked leadId (web parity).
+        val clientLookupJob = viewLifecycleOwner.lifecycleScope.launch {
             // Track a user-friendly reason if the lead lookup misses or
             // fails. We don't early-return on miss because the same
             // phone might still match in the clients master — the
@@ -3679,6 +3755,491 @@ class CompleteCpVisitBottomSheet : BottomSheetDialogFragment() {
                 btnEdit?.visibility = View.GONE
             }
         }
+        bookingClientLookupJob = clientLookupJob
+        clientLookupJob.invokeOnCompletion { cause ->
+            if (cause == null) refreshVisitSourceLookups()
+        }
+    }
+
+    // ── Booking source auto-mapping (web booking-new-page parity) ──────────
+    // The customer mobile (and, when it differs, the SV mobile) is looked up
+    // on /api/bookings/visit-source; the result fills Client Source, source
+    // name / mobile, Platform / Secondary, Against SV, SV name / mobile,
+    // project / plot and the five Original Staff. Rules: BookingSourceRules.
+
+    private fun bindBookingSourceFields(view: View) {
+        groupBookSecondaryCampaign = view.findViewById(R.id.groupBookSecondaryCampaign)
+        etBookSecondaryCampaign = view.findViewById(R.id.etBookSecondaryCampaign)
+        rowBookVisitSourceStatus = view.findViewById(R.id.rowBookVisitSourceStatus)
+        tvBookVisitSourceStatus = view.findViewById(R.id.tvBookVisitSourceStatus)
+        view.findViewById<View>(R.id.btnBookVisitSourceRetry)?.setOnClickListener {
+            retryVisitSourceLookups()
+        }
+        (etBookSecondaryCampaign as? android.widget.AutoCompleteTextView)?.setAdapter(
+            android.widget.ArrayAdapter(
+                view.context,
+                android.R.layout.simple_dropdown_item_1line,
+                BookingSourceRules.SECONDARY_CAMPAIGN_SUGGESTIONS,
+            ),
+        )
+        etBookSecondaryCampaign?.filters = arrayOf(android.text.InputFilter.AllCaps())
+
+        fun onTextEdited(field: TextView?, action: (String) -> Unit) {
+            field?.addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+                override fun afterTextChanged(s: Editable?) = action(s?.toString().orEmpty())
+            })
+        }
+        // Typing by the user marks the field as manual; lookup fills, draft
+        // restores and other programmatic fills do not.
+        fun isUserEdit() = !applyingVisitSource && !draftSuppressSave && !isUpdatingFields
+        onTextEdited(etBookSourceName) {
+            if (isUserEdit()) bookingSourcePrefill.markEdited(SOURCE_KEY_CLIENT_SOURCE_NAME, it)
+        }
+        onTextEdited(etBookSourceMobile) {
+            if (isUserEdit()) bookingSourcePrefill.markEdited(SOURCE_KEY_CLIENT_SOURCE_MOBILE, it)
+            // For a "Site Visit" source this mobile stands in for the SV mobile.
+            if (!applyingVisitSource) refreshVisitSourceLookups()
+        }
+        onTextEdited(etBookSecondaryCampaign) {
+            if (isUserEdit()) bookingSourcePrefill.markEdited(SOURCE_KEY_SECONDARY_CAMPAIGN, it)
+        }
+        onTextEdited(tvBookSource) {
+            updateSecondaryCampaignVisibility()
+            if (!applyingVisitSource) refreshVisitSourceLookups()
+        }
+        onTextEdited(etBookSvMobile) {
+            if (!applyingVisitSource) refreshVisitSourceLookups()
+        }
+    }
+
+    /** CP id the sheet was opened from (CP outcome flow only). */
+    private fun visitSourceCpVisitId(): String? =
+        if (isSiteVisitMode || isStandaloneBookingMode) null
+        else arguments?.getString(ARG_CP_VISIT_ID)?.takeIf { it.isNotBlank() }
+
+    private fun currentCustomerMobileDigits(): String =
+        BookingSourceRules.lastTenDigits(textOrNull(etClientMobile?.text) ?: textOrNull(tvFormPhone?.text))
+
+    private fun currentSvMobileDigits(): String =
+        BookingSourceRules.svMobileDigits(
+            svMobile = etBookSvMobile?.text?.toString(),
+            clientSource = tvBookSource?.text?.toString(),
+            clientSourceMobile = etBookSourceMobile?.text?.toString(),
+        )
+
+    private fun currentIsDifferentSvMobile(): Boolean =
+        BookingSourceRules.isDifferentSvMobile(
+            isAgainstSv = bookIsAgainstVisit == YesNo.YES,
+            svDigits = currentSvMobileDigits(),
+            customerDigits = currentCustomerMobileDigits(),
+        )
+
+    /** Web mappedInternalExchange: an Internal Exchange that maps its source booking. */
+    private fun isMappedInternalExchange(): Boolean =
+        textOrNull(tvBookType?.text) == "INTERNAL EXCHANGE" && !bookExchangeManualEntry
+
+    private fun isCampaignClientSource(): Boolean =
+        BookingSourceRules.isCampaignSource(textOrNull(tvBookSource?.text), bookingCampaignOptions)
+
+    private fun isClientSourceLocked(): Boolean =
+        BookingSourceRules.isClientSourceLocked(
+            openedFromVisit = argSiteVisitId != null || visitSourceCpVisitId() != null,
+            // The sheet has no "lead passed in" entry point (web ?leadId=).
+            linkedLeadPassedIn = false,
+            lookupClientSource = activeVisitSource?.clientSource,
+            isSuperAdmin = BookingSourceRules.isSuperAdmin(session.role),
+        )
+
+    private fun visitSourceLookupFailed(): Boolean =
+        customerVisitLookup.failed || svVisitLookup.failed
+
+    /** Rule 7: why Send for approval is blocked right now, or null. */
+    private fun visitSourceApprovalBlockMessage(): String? =
+        BookingSourceRules.approvalBlockMessage(
+            sendingForApproval = true,
+            mappedInternalExchange = isMappedInternalExchange(),
+            lookupFailed = visitSourceLookupFailed(),
+            lookupRunning = customerVisitLookup.loading || svVisitLookup.loading,
+        )
+
+    /** Re-evaluates which lookups should run (rules 2 and 4). Requests are
+     *  keyed, so this only hits the network when the inputs changed. */
+    private fun refreshVisitSourceLookups() {
+        if (view == null || !isAdded) return
+        val customer = currentCustomerMobileDigits()
+        val svDigits = currentSvMobileDigits()
+        val different = currentIsDifferentSvMobile()
+        val siteVisitId = argSiteVisitId
+        val cpVisitId = visitSourceCpVisitId()
+        // Which result is active changes with the SV mobile, or when a lookup is dropped.
+        var activeChanged = different != lastDifferentSvMobile
+        lastDifferentSvMobile = different
+        activeChanged = startVisitSourceLookup(
+            customerVisitLookup,
+            phone = customer.takeIf { it.length == 10 },
+            leadId = prefilledLeadId,
+            siteVisitId = if (different) null else siteVisitId,
+            cpVisitId = if (different) null else cpVisitId,
+        ) || activeChanged
+        activeChanged = startVisitSourceLookup(
+            svVisitLookup,
+            phone = svDigits.takeIf { different },
+            leadId = null,
+            siteVisitId = siteVisitId,
+            cpVisitId = cpVisitId,
+        ) || activeChanged
+        renderVisitSourceStatus()
+        if (activeChanged) applyVisitSource()
+    }
+
+    /** Starts (or drops) one lookup. Returns true when a held result was dropped. */
+    private fun startVisitSourceLookup(
+        lookup: VisitSourceLookup,
+        phone: String?,
+        leadId: String?,
+        siteVisitId: String?,
+        cpVisitId: String?,
+    ): Boolean {
+        if (phone == null) {
+            if (lookup.key == null && !lookup.loading && !lookup.failed) return false
+            val hadSource = lookup.source != null
+            lookup.job?.cancel()
+            lookup.key = null
+            lookup.loading = false
+            lookup.failed = false
+            lookup.source = null
+            return hadSource
+        }
+        val key = listOf(phone, leadId, siteVisitId, cpVisitId).joinToString("|") { it.orEmpty() }
+        if (key == lookup.key) return false
+        val hadSource = lookup.source != null
+        lookup.job?.cancel()
+        lookup.key = key
+        lookup.loading = true
+        lookup.failed = false
+        lookup.source = null
+        lookup.job = viewLifecycleOwner.lifecycleScope.launch {
+            var failed = false
+            val source = try {
+                val resp = api.getBookingVisitSource(
+                    token = session.bearerToken,
+                    phone = phone,
+                    leadId = leadId,
+                    siteVisitId = siteVisitId,
+                    cpVisitId = cpVisitId,
+                )
+                resp.source.takeIf { resp.success }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: retrofit2.HttpException) {
+                // 5xx = the lookup failed; 400/401/403 = phone / auth problem.
+                failed = e.code() >= 500
+                null
+            } catch (e: Exception) {
+                Log.w(LOG_TAG, "visit-source lookup failed", e)
+                failed = true
+                null
+            }
+            if (!isAdded || lookup.key != key) return@launch
+            lookup.loading = false
+            // Ignore a response for a mobile that has changed since the request.
+            val currentPhone = if (lookup === customerVisitLookup) currentCustomerMobileDigits()
+                else currentSvMobileDigits()
+            if (currentPhone != phone) {
+                lookup.key = null
+                renderVisitSourceStatus()
+                refreshVisitSourceLookups()
+                return@launch
+            }
+            lookup.failed = failed
+            lookup.source = source
+            renderVisitSourceStatus()
+            applyVisitSource()
+        }
+        return hadSource
+    }
+
+    private fun retryVisitSourceLookups() {
+        listOf(customerVisitLookup, svVisitLookup).forEach { if (it.failed) it.key = null }
+        refreshVisitSourceLookups()
+    }
+
+    /** Rule 3: writes the active lookup result into the form. */
+    private fun applyVisitSource() {
+        if (view == null || !isAdded) return
+        val different = currentIsDifferentSvMobile()
+        val source = (if (different) svVisitLookup else customerVisitLookup).source
+        activeVisitSource = source
+        renderClientSourceLock()
+        if (source == null || isMappedInternalExchange()) return
+        applyingVisitSource = true
+        try {
+            val fields = BookingSourceRules.sourceFields(source)
+            fun fill(key: String, field: TextView?, incoming: String) {
+                val current = field?.text?.toString().orEmpty()
+                val next = bookingSourcePrefill.value(key, current, incoming, replaceInitial = true)
+                if (next != current) field?.text = next
+            }
+            fill(SOURCE_KEY_CLIENT_SOURCE, tvBookSource, fields.clientSource)
+            fill(SOURCE_KEY_CLIENT_SOURCE_NAME, etBookSourceName, fields.clientSourceName)
+            fill(
+                SOURCE_KEY_CLIENT_SOURCE_MOBILE,
+                etBookSourceMobile,
+                BookingSourceRules.fitMobile(fields.clientSourceMobile),
+            )
+            fill(SOURCE_KEY_SECONDARY_CAMPAIGN, etBookSecondaryCampaign, fields.secondaryCampaign.uppercase(Locale.US))
+            bookIsAgainstVisit =
+                if (BookingSourceRules.isAgainstSiteVisit(source)) YesNo.YES else YesNo.NO
+            refreshBookingRadios()
+            source.svName?.takeIf { it.isNotEmpty() }?.let { svName ->
+                if (etBookSvName?.text?.toString()?.trim().isNullOrEmpty() || different) {
+                    etBookSvName?.setText(svName)
+                }
+            }
+            source.svMobileNo?.takeIf { it.isNotEmpty() }?.let { svMobile ->
+                if (etBookSvMobile?.text?.toString()?.trim().isNullOrEmpty()) {
+                    etBookSvMobile?.setText(BookingSourceRules.fitMobile(svMobile))
+                }
+            }
+            applyVisitSourceProjectAndPlot(source, overwrite = different)
+            source.originalStaff?.let(::applyOriginalStaffDefaults)
+        } finally {
+            applyingVisitSource = false
+        }
+        updateSecondaryCampaignVisibility()
+        renderClientSourceLock()
+        scheduleDraftPushIfActive()
+        // Against SV / SV mobile may have changed: the SV-mobile lookup may now apply.
+        refreshVisitSourceLookups()
+    }
+
+    /** Project / plot from the visit when not chosen yet (overwritten for the
+     *  SV-mobile lookup), through the normal selection code so plot-prefill
+     *  pricing runs as usual. */
+    private fun applyVisitSourceProjectAndPlot(source: BookingVisitSource, overwrite: Boolean) {
+        val projectId = source.projectId?.takeIf { it.isNotBlank() }
+        val plotId = source.plotId?.takeIf { it.isNotBlank() }
+        val wantsProject = projectId != null && (bookingProject == null || overwrite) &&
+            bookingProject?.id != projectId
+        val wantsPlot = plotId != null && (bookingUnit == null || overwrite) && bookingUnit?.id != plotId
+        if (!wantsProject && !wantsPlot) return
+        viewLifecycleOwner.lifecycleScope.launch {
+            if (wantsProject && projectId != null) {
+                val project = bookingProjectCache.firstOrNull { it.id == projectId }
+                    ?: runCatching { api.getMarketingProjects(session.bearerToken) }.getOrNull()
+                        ?.takeIf { it.success }?.projects?.firstOrNull { it.id == projectId }
+                    ?: MarketingProject(id = projectId, name = source.projectName)
+                if (!isAdded) return@launch
+                if ((bookingProject == null || overwrite) && bookingProject?.id != projectId) {
+                    selectBookingProject(project)
+                }
+            }
+            val unitProjectId = bookingProject?.id ?: return@launch
+            // Never pair a plot with a different project.
+            if (plotId == null || (projectId != null && projectId != unitProjectId)) return@launch
+            if ((bookingUnit == null || overwrite) && bookingUnit?.id != plotId) {
+                bookingUnit = InventoryUnit(
+                    id = plotId,
+                    projectId = unitProjectId,
+                    unitNumber = source.plotNo,
+                    status = "available",
+                )
+                tvBookPlot?.text = source.plotNo ?: "Selected plot"
+                loadBookingPlotPrefill(force = true)
+                scheduleDraftPushIfActive()
+            }
+        }
+    }
+
+    /** Seeds the Original Staff from the visit, then fills empty slots up the
+     *  reporting chain. A slot the user picked by hand is never replaced. */
+    private fun applyOriginalStaffDefaults(seeds: com.manjugroups.m_connect.network.BookingOriginalStaffSeeds) {
+        withBookingStaffCache { staff ->
+            val defaults = BookingSourceRules.resolveOriginalStaffDefaults(staff, seeds)
+            val staffById = staff.filter { it.id != null }.associateBy { it.id!! }
+            for ((role, incoming) in defaults) {
+                val current = originalStaff(role)?.id.orEmpty()
+                val next = bookingSourcePrefill.value(
+                    role.key,
+                    current,
+                    incoming,
+                    priority = BookingSourceRules.AutoPrefill.PRIORITY_VISIT,
+                )
+                if (next == current) continue
+                val picked = staffById[next] ?: StaffData(
+                    id = next,
+                    name = null,
+                    phone = null,
+                    role = null,
+                    designation = null,
+                    status = null,
+                    employeeId = null,
+                    department = null,
+                )
+                setOriginalStaff(role, picked, manual = false)
+            }
+        }
+    }
+
+    private fun withBookingStaffCache(block: (List<StaffData>) -> Unit) {
+        if (bookingStaffCache.isNotEmpty()) {
+            block(bookingStaffCache)
+            return
+        }
+        viewLifecycleOwner.lifecycleScope.launch {
+            val staff = try {
+                api.getStaff(session.bearerToken, status = "active").staff
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(LOG_TAG, "staff load for original staff failed", e)
+                return@launch
+            }
+            if (!isAdded) return@launch
+            if (bookingStaffCache.isEmpty()) bookingStaffCache = staff
+            block(bookingStaffCache)
+        }
+    }
+
+    private fun originalStaff(role: BookingSourceRules.OriginalStaffRole): StaffData? = when (role) {
+        BookingSourceRules.OriginalStaffRole.AVP -> bookingStaffAvp
+        BookingSourceRules.OriginalStaffRole.GM -> bookingStaffGm
+        BookingSourceRules.OriginalStaffRole.SENIOR_MANAGER -> bookingStaffSm
+        BookingSourceRules.OriginalStaffRole.BDO -> bookingStaffBdo
+        BookingSourceRules.OriginalStaffRole.TELECALLER -> bookingStaffTelecaller
+    }
+
+    private fun setOriginalStaff(
+        role: BookingSourceRules.OriginalStaffRole,
+        staff: StaffData,
+        manual: Boolean,
+    ) {
+        if (manual) bookingSourcePrefill.markEdited(role.key, staff.id.orEmpty())
+        val label = staff.name ?: "Selected"
+        when (role) {
+            BookingSourceRules.OriginalStaffRole.AVP -> { bookingStaffAvp = staff; tvStaffAvp?.text = label }
+            BookingSourceRules.OriginalStaffRole.GM -> { bookingStaffGm = staff; tvStaffGm?.text = label }
+            BookingSourceRules.OriginalStaffRole.SENIOR_MANAGER -> { bookingStaffSm = staff; tvStaffSm?.text = label }
+            BookingSourceRules.OriginalStaffRole.BDO -> { bookingStaffBdo = staff; tvStaffBdo?.text = label }
+            BookingSourceRules.OriginalStaffRole.TELECALLER -> {
+                bookingStaffTelecaller = staff
+                tvStaffTelecaller?.text = label
+            }
+        }
+    }
+
+    /** Rule 1: the Client Source list for the chosen project. */
+    private fun loadClientSourceOptions(onLoaded: (() -> Unit)? = null) {
+        if (view == null || !isAdded) return
+        val projectId = bookingProject?.id?.takeIf { it.isNotBlank() }
+        val key = projectId.orEmpty()
+        if (key == bookingClientSourceOptionsKey) {
+            onLoaded?.invoke()
+            return
+        }
+        bookingClientSourceOptionsKey = key
+        viewLifecycleOwner.lifecycleScope.launch {
+            val resp = try {
+                api.getBookingClientSourceOptions(session.bearerToken, projectId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(LOG_TAG, "client-source-options failed", e)
+                null
+            }
+            if (!isAdded || bookingClientSourceOptionsKey != key) return@launch
+            if (resp?.success == true && !resp.options.isNullOrEmpty()) {
+                bookingClientSourceOptions = resp.options
+                bookingCampaignOptions = resp.campaignOptions.orEmpty()
+            } else {
+                // Keep the static list (+ "Client Place (CP)"); retry next time.
+                bookingClientSourceOptions = null
+                bookingCampaignOptions = emptyList()
+                bookingClientSourceOptionsKey = null
+            }
+            updateSecondaryCampaignVisibility()
+            onLoaded?.invoke()
+        }
+    }
+
+    private fun updateSecondaryCampaignVisibility() {
+        groupBookSecondaryCampaign?.visibility =
+            if (isCampaignClientSource()) View.VISIBLE else View.GONE
+    }
+
+    /** Rule 5: the four Client Source fields are read-only for a visit source. */
+    private fun renderClientSourceLock() {
+        val locked = isClientSourceLocked()
+        view?.findViewById<View>(R.id.rowBookSource)?.alpha = if (locked) 0.6f else 1f
+        listOf(etBookSourceName, etBookSourceMobile, etBookSecondaryCampaign).forEach { f ->
+            f ?: return@forEach
+            // Same lock technique as applyEditModeToFields: keep the text
+            // readable, take away focus and the key listener.
+            f.isFocusable = !locked
+            f.isFocusableInTouchMode = !locked
+            f.isClickable = !locked
+            f.isLongClickable = !locked
+            f.isCursorVisible = !locked
+            f.alpha = if (locked) 0.6f else 1f
+            if (locked) {
+                if (!cachedKeyListeners.containsKey(f)) cachedKeyListeners[f] = f.keyListener
+                f.keyListener = null
+            } else {
+                cachedKeyListeners[f]?.let { f.keyListener = it }
+            }
+        }
+    }
+
+    /** Rule 7: "looking up" / "failed + Retry" under Client Source. */
+    private fun renderVisitSourceStatus() {
+        val failed = visitSourceLookupFailed()
+        val loading = customerVisitLookup.loading || svVisitLookup.loading
+        rowBookVisitSourceStatus?.visibility = if (failed || loading) View.VISIBLE else View.GONE
+        tvBookVisitSourceStatus?.text =
+            if (failed) "Visit/source lookup failed." else "Looking up visit/source…"
+        tvBookVisitSourceStatus?.setTextColor(Color.parseColor(if (failed) "#B42318" else "#667085"))
+        view?.findViewById<View>(R.id.btnBookVisitSourceRetry)?.visibility =
+            if (failed) View.VISIBLE else View.GONE
+    }
+
+    /** Draft restore: keep the fields the user had edited by hand protected. */
+    private fun restoreBookingSourceManualKeys(map: Map<String, String?>) {
+        val keys = map["bookSourceManualKeys"]?.split(",")?.map { it.trim() }
+            ?.filter { it.isNotEmpty() }.orEmpty()
+        for (key in keys) {
+            val value = when (key) {
+                SOURCE_KEY_CLIENT_SOURCE -> map["tvBookSource"]
+                SOURCE_KEY_CLIENT_SOURCE_NAME -> map["etBookSourceName"]
+                SOURCE_KEY_CLIENT_SOURCE_MOBILE -> map["etBookSourceMobile"]
+                SOURCE_KEY_SECONDARY_CAMPAIGN -> map["etBookSecondaryCampaign"]
+                BookingSourceRules.OriginalStaffRole.AVP.key -> map["bookingStaffAvpId"]
+                BookingSourceRules.OriginalStaffRole.GM.key -> map["bookingStaffGmId"]
+                BookingSourceRules.OriginalStaffRole.SENIOR_MANAGER.key -> map["bookingStaffSmId"]
+                BookingSourceRules.OriginalStaffRole.BDO.key -> map["bookingStaffBdoId"]
+                BookingSourceRules.OriginalStaffRole.TELECALLER.key -> map["bookingStaffTelecallerId"]
+                else -> continue
+            }
+            bookingSourcePrefill.markEdited(key, value.orEmpty())
+        }
+    }
+
+    /** Standalone "Clear": forget the previous customer's source mapping. */
+    private fun resetBookingSourceAutoMapping() {
+        listOf(customerVisitLookup, svVisitLookup).forEach {
+            it.job?.cancel()
+            it.key = null
+            it.loading = false
+            it.failed = false
+            it.source = null
+        }
+        bookingSourcePrefill.clear()
+        activeVisitSource = null
+        lastDifferentSvMobile = false
+        updateSecondaryCampaignVisibility()
+        renderClientSourceLock()
+        renderVisitSourceStatus()
     }
 
     private fun parseAddressString(addressStr: String?): Map<String, String> {
@@ -3907,6 +4468,8 @@ class CompleteCpVisitBottomSheet : BottomSheetDialogFragment() {
             "tvBookSource" to tv(tvBookSource),
             "etBookSourceName" to et(etBookSourceName),
             "etBookSourceMobile" to et(etBookSourceMobile),
+            "etBookSecondaryCampaign" to et(etBookSecondaryCampaign),
+            "bookSourceManualKeys" to bookingSourcePrefill.manualKeys().joinToString(","),
             "etBookReferralBenefit" to et(etBookReferralBenefit),
             "etBookCef" to et(etBookCef),
             "tvBookDate" to tv(tvBookDate),
@@ -4064,6 +4627,8 @@ class CompleteCpVisitBottomSheet : BottomSheetDialogFragment() {
             tv(tvBookSource, "tvBookSource")
             et(etBookSourceName, "etBookSourceName")
             et(etBookSourceMobile, "etBookSourceMobile")
+            et(etBookSecondaryCampaign, "etBookSecondaryCampaign")
+            restoreBookingSourceManualKeys(map)
             et(etBookReferralBenefit, "etBookReferralBenefit")
             et(etBookCef, "etBookCef")
             tv(tvBookDate, "tvBookDate")
@@ -4172,6 +4737,7 @@ class CompleteCpVisitBottomSheet : BottomSheetDialogFragment() {
                 SaveAs.valueOf(map["staffSaveAs"].orEmpty())
             }.getOrDefault(SaveAs.DRAFT)
             restoreBookingSelections(map)
+            loadClientSourceOptions()
             refreshBookingTypeSections()
             groupProfDepartment?.visibility =
                 if (tvProfProfession?.text?.toString() == "Salaried") View.VISIBLE else View.GONE
@@ -4339,7 +4905,7 @@ class CompleteCpVisitBottomSheet : BottomSheetDialogFragment() {
             etBookExchangeLookupProject, etBookExchangeLookupPlot,
             etBookExchangeMobile, etBookExchangeSourceBooking,
             etBookExchangeValue, etBookExchangeNotes,
-            etBookSourceName, etBookSourceMobile, etBookReferralBenefit,
+            etBookSourceName, etBookSourceMobile, etBookSecondaryCampaign, etBookReferralBenefit,
             etBookSvName, etBookSvMobile, etBookCef, etChargeBookingCost,
             etChargeGuidelineValue, etChargeSpecialConsideration,
             etChargeDiscountApprovedBy, etChargeScReason, etChargeScValidity,
@@ -4423,7 +4989,7 @@ class CompleteCpVisitBottomSheet : BottomSheetDialogFragment() {
             etBookExchangeLookupProject, etBookExchangeLookupPlot,
             etBookExchangeMobile, etBookExchangeSourceBooking,
             etBookExchangeValue, etBookExchangeNotes,
-            etBookSourceName, etBookSourceMobile, etBookReferralBenefit,
+            etBookSourceName, etBookSourceMobile, etBookSecondaryCampaign, etBookReferralBenefit,
             etBookSvName, etBookSvMobile, etBookCef,
             etChargeBookingCost, etChargeGuidelineValue, etChargeSpecialConsideration,
             etChargeDiscountApprovedBy, etChargeScReason, etChargeScValidity,
@@ -4501,6 +5067,7 @@ class CompleteCpVisitBottomSheet : BottomSheetDialogFragment() {
         applyAdvancePaymentVisibility()
         applyLoanAmountVisibility()
         refreshStaffSaveRadios()
+        resetBookingSourceAutoMapping()
         clearError()
         renderState()
         toastSafe("Booking form cleared")
@@ -4678,43 +5245,48 @@ class CompleteCpVisitBottomSheet : BottomSheetDialogFragment() {
                 )
             },
             emptyMessage = "No projects found",
-        ) { project ->
-            bookingProject = project
-            bookingUnit = null
-            bookingUnitCacheProjectId = null
-            bookingUnitCache = emptyList()
-            lastBookingPrefillKey = null
-            bookingGstPercent = null
-            tvBookProject?.text = project.name ?: "Selected"
-            tvBookPlot?.text = "Select Plot"
-            if (!project.scope.isNullOrBlank()) {
-                tvBookProperty?.text = project.scope
-            } else {
-                tvBookProperty?.text = "Select Type"
-            }
-            if (!project.promoOffer.isNullOrBlank()) {
-                etChargePromoOffers?.setText(project.promoOffer)
-            }
-            project.projectOfferValue?.takeIf { it.isFinite() }?.let { offerVal ->
-                val rounded = kotlin.math.round(offerVal)
-                val str = if (kotlin.math.abs(offerVal - rounded) < 0.01) rounded.toLong().toString()
-                else String.format(Locale.US, "%.2f", offerVal)
-                etChargePromoValue?.setText(str)
-            }
-            if (!project.projectOfferTerms.isNullOrBlank()) {
-                tvChargePromoTnc?.text = project.projectOfferTerms
-            }
-            updateMinimumAdvanceHint(project)
-            // A different project may not allow the Special plan.
-            plotPrefillSpecialPayment = false
-            projectDetailSpecialPayment = false
-            ensurePaymentPlanAllowed()
-            // Older backends trim the flag out of the picker rows — resolve
-            // it from the raw project doc.
-            if (project.specialPaymentEnabled == null) {
-                resolveProjectSpecialPaymentFlag(project.id)
-            }
+        ) { project -> selectBookingProject(project) }
+    }
+
+    /** A project chosen in the picker or mapped from the visit source. */
+    private fun selectBookingProject(project: MarketingProject) {
+        bookingProject = project
+        bookingUnit = null
+        bookingUnitCacheProjectId = null
+        bookingUnitCache = emptyList()
+        lastBookingPrefillKey = null
+        bookingGstPercent = null
+        tvBookProject?.text = project.name ?: "Selected"
+        tvBookPlot?.text = "Select Plot"
+        if (!project.scope.isNullOrBlank()) {
+            tvBookProperty?.text = project.scope
+        } else {
+            tvBookProperty?.text = "Select Type"
         }
+        if (!project.promoOffer.isNullOrBlank()) {
+            etChargePromoOffers?.setText(project.promoOffer)
+        }
+        project.projectOfferValue?.takeIf { it.isFinite() }?.let { offerVal ->
+            val rounded = kotlin.math.round(offerVal)
+            val str = if (kotlin.math.abs(offerVal - rounded) < 0.01) rounded.toLong().toString()
+            else String.format(Locale.US, "%.2f", offerVal)
+            etChargePromoValue?.setText(str)
+        }
+        if (!project.projectOfferTerms.isNullOrBlank()) {
+            tvChargePromoTnc?.text = project.projectOfferTerms
+        }
+        updateMinimumAdvanceHint(project)
+        // A different project may not allow the Special plan.
+        plotPrefillSpecialPayment = false
+        projectDetailSpecialPayment = false
+        ensurePaymentPlanAllowed()
+        // Older backends trim the flag out of the picker rows — resolve
+        // it from the raw project doc.
+        if (project.specialPaymentEnabled == null) {
+            resolveProjectSpecialPaymentFlag(project.id)
+        }
+        // Web parity: the Client Source list follows the chosen project.
+        loadClientSourceOptions()
     }
 
     private fun updateMinimumAdvanceHint(project: MarketingProject?) {
@@ -6500,6 +7072,8 @@ class CompleteCpVisitBottomSheet : BottomSheetDialogFragment() {
             clientSource = textOrNull(tvBookSource?.text),
             clientSourceName = textOrNull(etBookSourceName?.text),
             clientSourceMobile = textOrNull(etBookSourceMobile?.text),
+            secondaryCampaign = if (isCampaignClientSource())
+                textOrNull(etBookSecondaryCampaign?.text)?.uppercase(Locale.US) else null,
             referralBenefit = textOrNull(etBookReferralBenefit?.text),
             bookingCost = bookingCost,
             guidelineValue = numberOrNull(etChargeGuidelineValue?.text),
@@ -7927,6 +8501,11 @@ class CompleteCpVisitBottomSheet : BottomSheetDialogFragment() {
         private const val ARG_STANDALONE_CUSTOMER_PHONE = "arg_standalone_customer_phone"
         private const val ARG_STANDALONE_CUSTOMER_NAME = "arg_standalone_customer_name"
         private const val BOOKING_DATE_BACK_DAYS = 7L
+        // Booking source auto-mapping keys (web automaticSourcePrefill keys).
+        private const val SOURCE_KEY_CLIENT_SOURCE = "clientSource"
+        private const val SOURCE_KEY_CLIENT_SOURCE_NAME = "clientSourceName"
+        private const val SOURCE_KEY_CLIENT_SOURCE_MOBILE = "clientSourceMobile"
+        private const val SOURCE_KEY_SECONDARY_CAMPAIGN = "secondaryCampaign"
         /** Picker row that opens "type your own" (bank / branch). */
         private const val TYPE_OWN_VALUE = "__type_own__"
         private const val DAY_MILLIS = 86_400_000L

@@ -392,6 +392,61 @@
         <ImageView style="@style/OutcomeFieldChevron" />
     </LinearLayout>
 
+    <!-- Visit/source lookup status: "looking up", or failed with Retry. -->
+    <LinearLayout
+        android:id="@+id/rowBookVisitSourceStatus"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/tvBookVisitSourceStatus"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:fontFamily="@font/inter_medium"
+            android:textColor="#B42318"
+            android:textSize="12sp" />
+
+        <TextView
+            android:id="@+id/btnBookVisitSourceRetry"
+            android:layout_width="wrap_content"
+            android:layout_height="32dp"
+            android:layout_marginStart="8dp"
+            android:background="@drawable/bg_outcome_field_pill"
+            android:clickable="true"
+            android:focusable="true"
+            android:fontFamily="@font/inter_medium"
+            android:gravity="center"
+            android:paddingHorizontal="14dp"
+            android:text="Retry"
+            android:textColor="#B42318"
+            android:textSize="12sp" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/groupBookSecondaryCampaign"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <TextView style="@style/OutcomeFieldLabel" android:layout_marginTop="14dp" android:text="Platform / Secondary" />
+        <LinearLayout style="@style/OutcomeFieldPill">
+            <ImageView style="@style/OutcomeFieldIcon" android:src="@drawable/ic_outcome_briefcase" />
+            <AutoCompleteTextView
+                android:id="@+id/etBookSecondaryCampaign"
+                style="@style/OutcomeFieldEdit"
+                android:completionThreshold="1"
+                android:hint="e.g. META, GOOGLE, FLEX"
+                android:inputType="textCapCharacters"
+                android:maxLines="1" />
+        </LinearLayout>
+    </LinearLayout>
+
     <TextView style="@style/OutcomeFieldLabel" android:layout_marginTop="14dp" android:text="Source / Reference Name" />
     <LinearLayout style="@style/OutcomeFieldPill">
         <ImageView style="@style/OutcomeFieldIcon" android:src="@drawable/ic_outcome_person" />
