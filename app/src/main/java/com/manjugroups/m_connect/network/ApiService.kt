@@ -279,7 +279,8 @@ interface ApiService {
     @GET("api/hr/attendance/day-sessions")
     suspend fun getDaySessions(
         @Header("Authorization") token: String,
-        @Query("date") date: String? = null
+        @Query("date") date: String? = null,
+        @Query("staffId") staffId: String? = null,
     ): DaySessionsResponse
 
     @GET("api/hr/attendance/my")
@@ -2428,7 +2429,8 @@ data class LeaveBalance(
     val unpaidRemaining: Double? = null,
 )
 
-data class MyLeavesResponse(val success: Boolean, val total: Int?, val leaves: List<LeaveData> = emptyList())
+data class MyLeavesResponse(val success: Boolean, val total: Int?, val leaves: List<LeaveData> = emptyList(),
+    val nextCursor: String? = null, val hasMore: Boolean = false)
 data class LeaveData(
     @SerializedName("_id", alternate = ["id"]) val id: String?,
     val leaveId: String? = null,
@@ -2436,6 +2438,9 @@ data class LeaveData(
     // leave and hide its Approve/Reject (no self-approval).
     val staffId: String? = null,
     val staffName: String? = null,
+    val pendingWithStaffId: String? = null,
+    val currentApproverId: String? = null,
+    val approvalHistory: List<LeaveApprovalHistoryEntry>? = null,
     val leaveType: String?,
     val fromDate: String?,
     val toDate: String?,
@@ -2452,6 +2457,8 @@ data class LeaveData(
     val isHalfDay: Boolean? = null,
     val halfDaySession: String? = null
 )
+data class LeaveApprovalHistoryEntry(val action: String? = null)
+
 data class ApplyLeaveRequest(
     val leaveType: String,
     val fromDate: String,
@@ -2476,9 +2483,14 @@ data class CompOffCredit(
 )
 data class CompOffCreditsResponse(
     val success: Boolean = false,
-    val credits: List<CompOffCredit> = emptyList(),
+    val credits: List<CompOffCredit>? = null,
     val error: String? = null
 )
+
+internal fun CompOffCreditsResponse.confirmedCredits(): List<CompOffCredit> {
+    if (!success || credits == null) throw java.io.IOException("Unable to load comp-off credits. Tap the credit field to retry.")
+    return credits
+}
 data class ApplyCompOffRequest(
     val creditId: String,
     val date: String,
@@ -2524,7 +2536,8 @@ data class PermissionUsageResponse(
     val requestLimit: Int? = null,
     val remainingRequests: Int? = null,
 )
-data class MyPermissionsResponse(val success: Boolean, val total: Int?, val permissions: List<PermissionData> = emptyList())
+data class MyPermissionsResponse(val success: Boolean, val total: Int?, val permissions: List<PermissionData> = emptyList(),
+    val nextCursor: String? = null, val hasMore: Boolean = false)
 data class PermissionData(
     @SerializedName("_id", alternate = ["id"]) val id: String?,
     val permissionId: String? = null,
@@ -2533,6 +2546,9 @@ data class PermissionData(
     // leak other staff's slips into the user's list.
     val staffId: String? = null,
     val staffName: String? = null,
+    val pendingWithStaffId: String? = null,
+    val currentApproverId: String? = null,
+    val reportingToId: String? = null,
     val date: String?,
     val fromTime: String?,
     val toTime: String?,

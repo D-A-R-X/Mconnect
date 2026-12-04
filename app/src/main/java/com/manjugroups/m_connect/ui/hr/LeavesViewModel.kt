@@ -37,18 +37,28 @@ data class LeavesState(
     val isApplying: Boolean = false
 )
 
-class LeavesViewModel(private val api: ApiService = ApiService.create()) : ViewModel() {
+class LeavesViewModel(private val api: ApiService = ApiService.create(),
+    private val currentPeriod: () -> String = { HrApplicationDates.todayIso().take(7) }) : ViewModel() {
+    private val mine = HrPagedFeed<LeaveData> { it.id }
+    private val team = HrPagedFeed<LeaveData> { it.id }
+    private val all = HrPagedFeed<LeaveData> { it.id }
 
     private var loadJob: Job? = null
     private var loadKey: List<Any?>? = null
     private var loadGeneration = 0
+    private var ownerEpoch = 0L
+    private var refreshLoaded: (() -> Unit)? = null
+    private val mutatingIds = java.util.Collections.synchronizedSet(mutableSetOf<String>())
     private var cachedBalance: LeaveBalance? = null
     private var cachedPolicy: LeavePolicy? = null
     private val _uiState = MutableStateFlow(LeavesState())
     val uiState: StateFlow<LeavesState> = _uiState.asStateFlow()
 
-    private val _event = MutableSharedFlow<String>()
-    val event: SharedFlow<String> = _event.asSharedFlow()
+    private val _event = MutableSharedFlow<HrUiEvent>()
+    val event: SharedFlow<HrUiEvent> = _event.asSharedFlow()
+
+    fun matchesViewer(token: String, staffId: String?) = loadKey?.firstOrNull() == token &&
+        !staffId.isNullOrBlank() && loadKey?.getOrNull(8) == staffId && loadKey?.lastOrNull() == currentPeriod()
 
     fun load(
         bearerToken: String,
@@ -59,37 +69,65 @@ class LeavesViewModel(private val api: ApiService = ApiService.create()) : ViewM
         leaveType: String? = null,
         staffId: String? = null,
         force: Boolean = false,
+        canViewAll: Boolean = canApprove,
+        selfStaffId: String? = null,
+        effectiveAdmin: Boolean = false,
     ) {
-        val key = listOf(bearerToken, canApprove, fromDate, toDate, status, leaveType, staffId)
+        val period = currentPeriod()
+        val key = listOf(bearerToken, canApprove, fromDate, toDate, status, leaveType, staffId, canViewAll, selfStaffId, effectiveAdmin, period)
         if (!force && key == loadKey && loadJob?.isActive == true && _uiState.value.isLoading) return
         val generation = ++loadGeneration
         loadJob?.cancel()
-        if (loadKey?.firstOrNull() != bearerToken) {
+        if (loadKey?.firstOrNull() != bearerToken || loadKey?.getOrNull(8) != selfStaffId) {
+            ownerEpoch++
             _uiState.value = LeavesState()
             cachedBalance = null
             cachedPolicy = null
         }
+        if (loadKey?.lastOrNull() != period) {
+            cachedBalance = null
+            _uiState.value = _uiState.value.copy(balanceLoaded = false, unpaidLimit = null, unpaidRemaining = null)
+        }
         loadKey = key
-        _uiState.value = _uiState.value.copy(isLoading = true, isTeamLoading = canApprove, isAllLoading = canApprove)
+        refreshLoaded = { load(bearerToken, canApprove, fromDate, toDate, status, leaveType, staffId,
+            force = true, canViewAll = canViewAll, selfStaffId = selfStaffId, effectiveAdmin = effectiveAdmin) }
+        mine.configure { cursor ->
+            val response = api.getMyLeaves(bearerToken, fromDate = fromDate, toDate = toDate,
+                status = status, leaveType = leaveType, cursor = cursor, pageSize = 100)
+            HrReadPage(response.success, response.leaves, response.nextCursor, response.hasMore)
+        }
+        team.configure { cursor ->
+            val response = api.getPendingLeaveApprovals(bearerToken, teamOnly = true, scope = "direct",
+                fromDate = fromDate, toDate = toDate, status = status, leaveType = leaveType,
+                staffId = staffId, cursor = cursor, pageSize = 100)
+            HrReadPage(response.success, response.leaves, response.nextCursor, response.hasMore)
+        }
+        all.configure { cursor ->
+            val response = api.getPendingLeaveApprovals(bearerToken, scope = "direct",
+                fromDate = fromDate, toDate = toDate, status = status, leaveType = leaveType,
+                staffId = staffId, cursor = cursor, pageSize = 100)
+            HrReadPage(response.success, response.leaves, response.nextCursor, response.hasMore)
+        }
+        _uiState.value = _uiState.value.copy(isLoading = true, isTeamLoading = true, isAllLoading = canViewAll,
+            pendingApprovals = if (canViewAll) _uiState.value.pendingApprovals else emptyList())
         loadJob = viewModelScope.launch {
             launch {
                 try {
-                    val history = api.getMyLeaves(bearerToken, fromDate = fromDate, toDate = toDate,
-                        status = status, leaveType = leaveType, staffId = staffId, pageSize = 100)
-                    if (generation == loadGeneration && history.success) {
-                        _uiState.value = _uiState.value.copy(myLeaves = history.leaves)
+                    val history = mine.loadNext()
+                    if (generation == loadGeneration && history != null) {
+                        _uiState.value = _uiState.value.copy(myLeaves = history)
                     }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (error: Exception) {
-                    if (generation == loadGeneration) _event.emit(HrApplicationError.message(error, "Leave"))
+                    if (generation == loadGeneration) _event.emitOwned(HrApplicationError.message(error, "Leave")) { generation == loadGeneration }
                 } finally {
                     if (generation == loadGeneration) _uiState.value = _uiState.value.copy(isLoading = false)
                 }
             }
             launch {
                 val response = hrRead { api.getLeaveBalance(bearerToken) }
-                if (generation == loadGeneration && response?.success == true && response.balance != null) {
+                if (generation == loadGeneration && currentPeriod() == period && response?.success == true && response.balance != null) {
                     cachedBalance = response.balance
                     publishBalance()
                 }
@@ -101,32 +139,53 @@ class LeavesViewModel(private val api: ApiService = ApiService.create()) : ViewM
                     publishBalance()
                 }
             }
-            if (canApprove) {
-                launch {
+            run {
+                if (canViewAll) launch {
                     try {
-                        val response = hrRead { api.getPendingLeaveApprovals(bearerToken, scope = "direct",
-                            fromDate = fromDate, toDate = toDate, status = status, leaveType = leaveType,
-                            staffId = staffId, pageSize = 100) }
-                        if (generation == loadGeneration && response?.success == true) {
-                            _uiState.value = _uiState.value.copy(pendingApprovals = response.leaves)
+                        val response = all.loadNext()
+                        if (generation == loadGeneration && response != null) {
+                            _uiState.value = _uiState.value.copy(pendingApprovals = response)
                         }
+                    } catch (cancelled: CancellationException) { throw cancelled }
+                    catch (error: Exception) {
+                        if (generation == loadGeneration) _event.emitOwned(HrApplicationError.message(error, "Leave")) { generation == loadGeneration }
                     } finally {
                         if (generation == loadGeneration) _uiState.value = _uiState.value.copy(isAllLoading = false)
                     }
                 }
                 launch {
                     try {
-                        val response = hrRead { api.getPendingLeaveApprovals(bearerToken, teamOnly = true, scope = "direct",
-                            fromDate = fromDate, toDate = toDate, status = status, leaveType = leaveType,
-                            staffId = staffId, pageSize = 100) }
-                        if (generation == loadGeneration && response?.success == true) {
-                            _uiState.value = _uiState.value.copy(teamLeaves = response.leaves)
+                        val response = team.loadNext()
+                        if (generation == loadGeneration && response != null) {
+                            _uiState.value = _uiState.value.copy(teamLeaves = response)
                         }
+                    } catch (cancelled: CancellationException) { throw cancelled }
+                    catch (error: Exception) {
+                        if (generation == loadGeneration) _event.emitOwned(HrApplicationError.message(error, "Leave")) { generation == loadGeneration }
                     } finally {
                         if (generation == loadGeneration) _uiState.value = _uiState.value.copy(isTeamLoading = false)
                     }
                 }
             }
+        }
+    }
+
+    fun loadNextPage(scope: Int) {
+        val key = loadKey ?: return
+        if (scope == 2 && key[7] != true) return
+        val generation = loadGeneration
+        val feed = when (scope) { 1 -> team; 2 -> all; else -> mine }
+        viewModelScope.launch {
+            try {
+                val rows = feed.loadNext() ?: return@launch
+                if (generation != loadGeneration) return@launch
+                _uiState.value = when (scope) {
+                    1 -> _uiState.value.copy(teamLeaves = rows)
+                    2 -> _uiState.value.copy(pendingApprovals = rows)
+                    else -> _uiState.value.copy(myLeaves = rows)
+                }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (error: Exception) { if (generation == loadGeneration) _event.emitOwned(HrApplicationError.message(error, "Leave")) { generation == loadGeneration } }
         }
     }
 
@@ -155,55 +214,71 @@ class LeavesViewModel(private val api: ApiService = ApiService.create()) : ViewM
         )
     }
 
-    fun applyLeave(bearerToken: String, type: String, from: String, to: String, reason: String) {
+    fun applyLeave(bearerToken: String, type: String, from: String, to: String, reason: String, ownerIsCurrent: () -> Boolean) {
+        val isCurrent = operationIsCurrent(bearerToken, ownerIsCurrent) ?: return
         if (_uiState.value.isApplying) return
         _uiState.value = _uiState.value.copy(isApplying = true)
         viewModelScope.launch {
             try {
+                if (!isCurrent()) return@launch
                 val resp = api.applyLeave(bearerToken, ApplyLeaveRequest(type, from, to, reason))
+                if (!isCurrent()) return@launch
                 if (resp.success) {
-                    _event.emit("Leave applied successfully!")
-                    load(bearerToken, false, force = true)
+                    _event.emitOwned("Leave applied successfully!", isCurrent)
+                    if (isCurrent()) refreshLoaded?.invoke()
                 } else {
-                    _event.emit(resp.error ?: "Failed to apply leave")
+                    _event.emitOwned(resp.error ?: "Failed to apply leave", isCurrent)
                 }
             } catch (e: Exception) {
-                _event.emit(HrApplicationError.message(e, "Leave"))
+                if (e is CancellationException) throw e
+                if (isCurrent()) _event.emitOwned(HrApplicationError.message(e, "Leave"), isCurrent)
             } finally {
-                _uiState.value = _uiState.value.copy(isApplying = false)
+                if (isCurrent()) _uiState.value = _uiState.value.copy(isApplying = false)
             }
         }
     }
 
-    fun approveLeave(bearerToken: String, id: String, canApprove: Boolean) {
+    fun approveLeave(bearerToken: String, id: String, canApprove: Boolean, ownerIsCurrent: () -> Boolean) {
+        val isCurrent = operationIsCurrent(bearerToken, ownerIsCurrent) ?: return
+        if (!canMutate(bearerToken, id, cancel = false)) return
+        if (!mutatingIds.add(id)) return
         viewModelScope.launch {
             try {
+                if (!isCurrent() || !canMutate(bearerToken, id, cancel = false)) return@launch
                 val resp = api.approveLeave(bearerToken, IdRequest(id))
+                if (!isCurrent()) return@launch
                 if (resp.success) {
-                    _event.emit("Leave approved")
-                    load(bearerToken, canApprove, force = true)
+                    _event.emitOwned("Leave decision saved", isCurrent)
+                    if (isCurrent()) refreshLoaded?.invoke()
                 } else {
-                    _event.emit(resp.error ?: "Failed to approve leave")
+                    _event.emitOwned(resp.error ?: "Failed to approve leave", isCurrent)
                 }
             } catch (e: Exception) {
-                _event.emit(e.message ?: "Network error")
-            }
+                if (e is CancellationException) throw e
+                if (isCurrent()) _event.emitOwned(e.message ?: "Network error", isCurrent)
+            } finally { mutatingIds.remove(id) }
         }
     }
 
-    fun rejectLeave(bearerToken: String, id: String, reason: String, canApprove: Boolean) {
+    fun rejectLeave(bearerToken: String, id: String, reason: String, canApprove: Boolean, ownerIsCurrent: () -> Boolean) {
+        val isCurrent = operationIsCurrent(bearerToken, ownerIsCurrent) ?: return
+        if (!canMutate(bearerToken, id, cancel = false)) return
+        if (!mutatingIds.add(id)) return
         viewModelScope.launch {
             try {
+                if (!isCurrent() || !canMutate(bearerToken, id, cancel = false)) return@launch
                 val resp = api.rejectLeave(bearerToken, RejectRequest(id, reason))
+                if (!isCurrent()) return@launch
                 if (resp.success) {
-                    _event.emit("Leave rejected")
-                    load(bearerToken, canApprove, force = true)
+                    _event.emitOwned("Leave rejected", isCurrent)
+                    if (isCurrent()) refreshLoaded?.invoke()
                 } else {
-                    _event.emit(resp.error ?: "Failed to reject leave")
+                    _event.emitOwned(resp.error ?: "Failed to reject leave", isCurrent)
                 }
             } catch (e: Exception) {
-                _event.emit(e.message ?: "Network error")
-            }
+                if (e is CancellationException) throw e
+                if (isCurrent()) _event.emitOwned(e.message ?: "Network error", isCurrent)
+            } finally { mutatingIds.remove(id) }
         }
     }
 
@@ -214,27 +289,51 @@ class LeavesViewModel(private val api: ApiService = ApiService.create()) : ViewM
      * backend semantics). Mirrors PermissionsViewModel.cancelPermission.
      */
     /** Cancels on their way; the row stays listed until the reload. */
-    private val cancellingIds = java.util.Collections.synchronizedSet(mutableSetOf<String>())
 
-    fun cancelLeave(bearerToken: String, id: String, canApprove: Boolean) {
+    fun cancelLeave(bearerToken: String, id: String, canApprove: Boolean, ownerIsCurrent: () -> Boolean) {
+        val isCurrent = operationIsCurrent(bearerToken, ownerIsCurrent) ?: return
+        if (!canMutate(bearerToken, id, cancel = true)) return
         // Same as permissions: a slow cancel left the row on screen and a
         // second cancel was refused ("only pending … can be cancelled").
-        if (!cancellingIds.add(id)) return
+        if (!mutatingIds.add(id)) return
         viewModelScope.launch {
             try {
+                if (!isCurrent() || !canMutate(bearerToken, id, cancel = true)) return@launch
                 val resp = api.cancelLeave(bearerToken, IdRequest(id))
+                if (!isCurrent()) return@launch
                 if (resp.success) {
-                    _event.emit("Leave request cancelled")
-                    load(bearerToken, canApprove, force = true)
+                    _event.emitOwned("Leave request cancelled", isCurrent)
+                    if (isCurrent()) refreshLoaded?.invoke()
                 } else {
-                    _event.emit(resp.error ?: "Failed to cancel leave")
+                    _event.emitOwned(resp.error ?: "Failed to cancel leave", isCurrent)
                 }
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
-                _event.emit(e.message ?: "Network error")
+                if (isCurrent()) _event.emitOwned(e.message ?: "Network error", isCurrent)
             } finally {
-                cancellingIds.remove(id)
+                mutatingIds.remove(id)
             }
         }
+    }
+
+    /** Retain the original effective subject even when a session token is reused. */
+    private fun operationIsCurrent(token: String, ownerIsCurrent: () -> Boolean): (() -> Boolean)? {
+        val key = loadKey ?: return null
+        val actor = key[8] as? String ?: return null
+        val epoch = ownerEpoch
+        if (key[0] != token || actor.isBlank() || !ownerIsCurrent()) return null
+        return { ownerEpoch == epoch && loadKey?.getOrNull(0) == token &&
+            loadKey?.getOrNull(8) == actor && ownerIsCurrent() }
+    }
+
+    private fun canMutate(token: String, id: String, cancel: Boolean): Boolean {
+        val key = loadKey ?: return false
+        if (key[0] != token) return false
+        val actor = key[8] as? String
+        val row = (_uiState.value.myLeaves + _uiState.value.teamLeaves + _uiState.value.pendingApprovals)
+            .firstOrNull { it.id == id } ?: return false
+        return if (cancel) LeaveRowAccess.canCancel(row, actor,
+            HrApplicationDates.todayIso(zone = java.util.TimeZone.getTimeZone("Asia/Kolkata")))
+        else LeaveRowAccess.canAct(row, actor, key[9] == true, key[1] == true)
     }
 }

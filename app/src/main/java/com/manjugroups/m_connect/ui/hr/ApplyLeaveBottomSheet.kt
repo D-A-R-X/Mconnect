@@ -25,12 +25,12 @@ import com.manjugroups.m_connect.R
 import com.manjugroups.m_connect.auth.SessionManager
 import com.manjugroups.m_connect.network.ApiService
 import com.manjugroups.m_connect.network.ApplyLeaveRequest
+import com.manjugroups.m_connect.network.confirmedCredits
 import com.manjugroups.m_connect.ui.common.MonthYearPicker
 import com.manjugroups.m_connect.ui.common.ButtonLoader
 import com.manjugroups.m_connect.ui.common.SkeletonUtils
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
-import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
 import com.manjugroups.m_connect.ui.common.showOnce
@@ -41,6 +41,12 @@ class ApplyLeaveBottomSheet : BottomSheetDialogFragment() {
     private val api = ApiService.create()
     private var isSubmitting = false
     private var applicationSubmitted = false
+    private var formToken: String? = null
+    private var formStaffId: String? = null
+    private fun isCurrentForm() = !formToken.isNullOrBlank() && !formStaffId.isNullOrBlank() &&
+        session.token == formToken && session.staffId == formStaffId
+    private val unpaidUnavailable: Boolean get() = arguments?.getBoolean("unpaid_unavailable") == true &&
+        arguments?.getString("balance_owner") == formStaffId
 
     // Fallback used only when the HR policy can't be fetched; the live list
     // comes from the policy allocations (see loadLeaveTypes) and mirrors the
@@ -63,12 +69,13 @@ class ApplyLeaveBottomSheet : BottomSheetDialogFragment() {
     private var compCredits: List<com.manjugroups.m_connect.network.CompOffCredit> = emptyList()
     private var selectedCredit: com.manjugroups.m_connect.network.CompOffCredit? = null
     private var compCreditsLoaded = false
+    private var compCreditsLoading = false
     // MMS-290: true only once the credit list actually came back. A failed
     // fetch leaves it false, so Comp Off stays pickable (unknown != empty).
     private var compCreditsFetched = false
 
-    private val apiDateFormat = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
-    private val labelDateFormat = SimpleDateFormat("dd MMM yyyy", Locale.getDefault())
+    private val leaveDates = LeaveApplicationDates()
+    private val labelDateFormat = leaveDates.displayFormatter("dd MMM yyyy")
 
     override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
         val dialog = BottomSheetDialog(requireContext(), theme)
@@ -108,6 +115,8 @@ class ApplyLeaveBottomSheet : BottomSheetDialogFragment() {
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
         session = SessionManager(requireContext())
+        if (formToken == null) { formToken = session.token; formStaffId = session.staffId }
+        if (!isCurrentForm()) { dismissAllowingStateLoss(); return }
 
         val fieldLeaveCategory = view.findViewById<View>(R.id.fieldLeaveCategory)
         val fieldLeaveDuration = view.findViewById<View>(R.id.fieldLeaveDuration)
@@ -200,7 +209,7 @@ class ApplyLeaveBottomSheet : BottomSheetDialogFragment() {
         val view = view ?: return
         val btnSubmit = view.findViewById<View>(R.id.btnSubmit)
 
-        val isEnabled = !isSubmitting && !applicationSubmitted && if (selectedLeaveType == "compensatory") {
+        val isEnabled = !isSubmitting && !applicationSubmitted && !(selectedLeaveType == "unpaid" && unpaidUnavailable) && if (selectedLeaveType == "compensatory") {
             selectedCredit != null && selectedFromMillis != null
         } else {
             selectedFromMillis != null && selectedToMillis != null &&
@@ -224,6 +233,8 @@ class ApplyLeaveBottomSheet : BottomSheetDialogFragment() {
      */
     private fun applyTypeUi() {
         val view = view ?: return
+        view.findViewById<TextView>(R.id.tvLeaveCategoryValue).text = prettyType(selectedLeaveType) +
+            if (selectedLeaveType == "unpaid" && unpaidUnavailable) " · Unavailable" else ""
         val layoutHalfDaySession = view.findViewById<View>(R.id.layoutHalfDaySession)
         val layoutCompCredit = view.findViewById<View>(R.id.layoutCompCredit)
         val layoutDescription = view.findViewById<View>(R.id.layoutDescription)
@@ -252,6 +263,10 @@ class ApplyLeaveBottomSheet : BottomSheetDialogFragment() {
      */
     private fun promptSubmitConfirmation() {
         if (isSubmitting || applicationSubmitted) return
+        if (selectedLeaveType == "unpaid" && unpaidUnavailable) {
+            toastSafe("Unpaid leave limit used up. Choose Comp Off if you have credits.")
+            return
+        }
         if (selectedLeaveType == "compensatory") {
             if (selectedCredit == null) {
                 toastSafe("Select a comp-off credit")
@@ -278,7 +293,7 @@ class ApplyLeaveBottomSheet : BottomSheetDialogFragment() {
             toastSafe("To date must be on or after from date")
             return
         }
-        if (HrApplicationDates.isPastDay(fromMillis)) {
+        if (leaveDates.isPastDay(fromMillis)) {
             toastSafe(HrApplicationDates.LEAVE_PAST_MESSAGE)
             return
         }
@@ -299,23 +314,32 @@ class ApplyLeaveBottomSheet : BottomSheetDialogFragment() {
         updateSubmitButtonState()
     }
 
-    private fun loadCompCredits() {
+    private fun loadCompCredits(openWhenLoaded: Boolean = false) {
+        if (!isCurrentForm() || compCreditsLoading) return
         if (compCreditsLoaded) {
             renderCompCreditState()
+            if (openWhenLoaded) showCompCreditSheet()
             return
         }
-        compCreditsLoaded = true
+        compCreditsLoading = true
+        val bearer = "Bearer $formToken"
         viewLifecycleOwner.lifecycleScope.launch {
             try {
-                val resp = api.getCompOffCredits(session.bearerToken)
-                compCredits = resp.credits
+                if (!isCurrentForm()) return@launch
+                val resp = api.getCompOffCredits(bearer)
+                if (!isCurrentForm()) return@launch
+                compCredits = resp.confirmedCredits()
                 compCreditsFetched = true
+                compCreditsLoaded = true
+                if (openWhenLoaded && compCredits.isNotEmpty()) showCompCreditSheet()
             } catch (ce: kotlinx.coroutines.CancellationException) {
                 throw ce
-            } catch (_: Exception) {
-                compCredits = emptyList()
+            } catch (error: Exception) {
+                if (isCurrentForm() && openWhenLoaded) toastSafe(parseErrorMessage(error))
+            } finally {
+                compCreditsLoading = false
+                if (isCurrentForm()) renderCompCreditState()
             }
-            renderCompCreditState()
         }
     }
 
@@ -324,16 +348,19 @@ class ApplyLeaveBottomSheet : BottomSheetDialogFragment() {
     private fun renderCompCreditState() {
         val view = view ?: return
         if (selectedLeaveType != "compensatory") return
-        val tvCompEmpty = view.findViewById<View>(R.id.tvCompEmpty)
+        val tvCompEmpty = view.findViewById<TextView>(R.id.tvCompEmpty)
         val fieldCompCredit = view.findViewById<View>(R.id.fieldCompCredit)
         val hasCredits = compCredits.isNotEmpty()
         tvCompEmpty?.visibility = if (hasCredits) View.GONE else View.VISIBLE
-        fieldCompCredit?.isEnabled = hasCredits
-        fieldCompCredit?.alpha = if (hasCredits) 1f else 0.5f
+        tvCompEmpty?.text = if (!compCreditsFetched) "Comp-off credits have not loaded. Tap the credit field to retry."
+            else "No comp-off credits available."
+        fieldCompCredit?.isEnabled = !compCreditsLoading && (!compCreditsFetched || hasCredits)
+        fieldCompCredit?.alpha = if (!compCreditsFetched || hasCredits) 1f else 0.5f
         updateSubmitButtonState()
     }
 
     private fun showCompCreditSheet() {
+        if (!compCreditsLoaded) { loadCompCredits(openWhenLoaded = true); return }
         if (compCredits.isEmpty()) {
             toastSafe("No comp-off credits available")
             return
@@ -427,7 +454,7 @@ class ApplyLeaveBottomSheet : BottomSheetDialogFragment() {
 
     private fun formatIsoLabel(iso: String): String {
         return try {
-            val d = apiDateFormat.parse(iso)
+            val d = leaveDates.parseWireDay(iso)
             if (d != null) labelDateFormat.format(d) else iso
         } catch (_: Exception) {
             iso
@@ -435,7 +462,8 @@ class ApplyLeaveBottomSheet : BottomSheetDialogFragment() {
     }
 
     private fun submitLeave() {
-        if (isSubmitting || applicationSubmitted) return
+        if (isSubmitting || applicationSubmitted || !isCurrentForm()) return
+        if (selectedLeaveType == "unpaid" && unpaidUnavailable) return
         if (selectedLeaveType == "compensatory") {
             submitCompOff()
             return
@@ -454,7 +482,7 @@ class ApplyLeaveBottomSheet : BottomSheetDialogFragment() {
             toastSafe("To date must be on or after from date")
             return
         }
-        if (HrApplicationDates.isPastDay(fromMillis)) {
+        if (leaveDates.isPastDay(fromMillis)) {
             toastSafe(HrApplicationDates.LEAVE_PAST_MESSAGE)
             return
         }
@@ -463,8 +491,9 @@ class ApplyLeaveBottomSheet : BottomSheetDialogFragment() {
             return
         }
 
-        val from = apiDateFormat.format(fromMillis)
-        val to = apiDateFormat.format(toMillis)
+        val range = leaveDates.wireRange(fromMillis, toMillis, isHalfDay)
+        val from = range.fromDate
+        val to = range.toDate
 
         val btnSubmit = view?.findViewById<View>(R.id.btnSubmit)
 
@@ -474,8 +503,9 @@ class ApplyLeaveBottomSheet : BottomSheetDialogFragment() {
 
         viewLifecycleOwner.lifecycleScope.launch {
             try {
+                if (!isCurrentForm()) return@launch
                 val resp = api.applyLeave(
-                    session.bearerToken,
+                    "Bearer $formToken",
                     ApplyLeaveRequest(
                         // The half day comes out of the balance the staff
                         // actually chose, and always covers a single day.
@@ -488,6 +518,7 @@ class ApplyLeaveBottomSheet : BottomSheetDialogFragment() {
                         halfDayType = if (isHalfDay) selectedSession.lowercase() else null
                     )
                 )
+                if (!isCurrentForm()) return@launch
                 if (resp.success) {
                     applicationSucceeded()
                 } else {
@@ -496,7 +527,7 @@ class ApplyLeaveBottomSheet : BottomSheetDialogFragment() {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                toastSafe(parseErrorMessage(e))
+                if (isCurrentForm()) toastSafe(parseErrorMessage(e))
             } finally {
                 isSubmitting = false
                 btnSubmit?.let { ButtonLoader.stop(it) }
@@ -507,7 +538,7 @@ class ApplyLeaveBottomSheet : BottomSheetDialogFragment() {
 
     /** Spend the selected comp-off credit on the chosen day. */
     private fun submitCompOff() {
-        if (isSubmitting || applicationSubmitted) return
+        if (isSubmitting || applicationSubmitted || !isCurrentForm()) return
         val credit = selectedCredit
         val dayMillis = selectedFromMillis
         if (credit == null) {
@@ -518,11 +549,11 @@ class ApplyLeaveBottomSheet : BottomSheetDialogFragment() {
             toastSafe("Select the day to take")
             return
         }
-        if (HrApplicationDates.isPastDay(dayMillis)) {
+        if (leaveDates.isPastDay(dayMillis)) {
             toastSafe(HrApplicationDates.LEAVE_PAST_MESSAGE)
             return
         }
-        val date = apiDateFormat.format(dayMillis)
+        val date = leaveDates.wireDay(dayMillis)
 
         val btnSubmit = view?.findViewById<View>(R.id.btnSubmit)
 
@@ -532,8 +563,9 @@ class ApplyLeaveBottomSheet : BottomSheetDialogFragment() {
 
         viewLifecycleOwner.lifecycleScope.launch {
             try {
+                if (!isCurrentForm()) return@launch
                 val resp = api.applyCompOff(
-                    session.bearerToken,
+                    "Bearer $formToken",
                     com.manjugroups.m_connect.network.ApplyCompOffRequest(
                         creditId = credit.id,
                         date = date,
@@ -541,6 +573,7 @@ class ApplyLeaveBottomSheet : BottomSheetDialogFragment() {
                         halfDaySession = if (isHalfDay) selectedSession.lowercase() else null,
                     )
                 )
+                if (!isCurrentForm()) return@launch
                 if (resp.success) {
                     applicationSucceeded()
                 } else {
@@ -549,7 +582,7 @@ class ApplyLeaveBottomSheet : BottomSheetDialogFragment() {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                toastSafe(parseErrorMessage(e))
+                if (isCurrentForm()) toastSafe(parseErrorMessage(e))
             } finally {
                 isSubmitting = false
                 btnSubmit?.let { ButtonLoader.stop(it) }
@@ -582,7 +615,7 @@ class ApplyLeaveBottomSheet : BottomSheetDialogFragment() {
             // MMS-290: a type with nothing to spend reads "<Type> · Unavailable"
             // and can't be picked (a disabled row never fires its click). Today
             // only Comp Off has a balance in this picker.
-            val typeAvailable = type != "compensatory" ||
+            val typeAvailable = if (type == "unpaid") !unpaidUnavailable else type != "compensatory" ||
                 HrApplyAvailability.compOffAvailable(compCreditsFetched, compCredits.size)
             row.findViewById<TextView>(R.id.tvOption).text =
                 if (typeAvailable) prettyType(type) else "${prettyType(type)} · ${HrApplyButtonBinder.UNAVAILABLE_LABEL}"
@@ -666,7 +699,7 @@ class ApplyLeaveBottomSheet : BottomSheetDialogFragment() {
                 toastSafe("Select a comp-off credit first")
                 return
             }
-            credit.earnedDate?.let { runCatching { apiDateFormat.parse(it)?.time }.getOrNull() }
+            credit.earnedDate?.let { leaveDates.parseWireDay(it) }
         } else null
 
         val dialog = BottomSheetDialog(requireContext())
@@ -687,8 +720,8 @@ class ApplyLeaveBottomSheet : BottomSheetDialogFragment() {
         val submitButton = content.findViewById<TextView>(R.id.btnDurationSubmit)
         val closeButton = content.findViewById<TextView>(R.id.btnDurationClose)
 
-        val monthFormat = SimpleDateFormat("MMMM yyyy", Locale.getDefault())
-        val dayFormat = SimpleDateFormat("d", Locale.getDefault())
+        val monthFormat = leaveDates.displayFormatter("MMMM yyyy")
+        val dayFormat = leaveDates.displayFormatter("d")
 
         // Comp Off locks the calendar to the credit's earned month.
         if (isComp) {
@@ -696,22 +729,22 @@ class ApplyLeaveBottomSheet : BottomSheetDialogFragment() {
             nextMonth?.visibility = View.INVISIBLE
         }
 
-        val displayMonth = Calendar.getInstance().apply {
+        val displayMonth = leaveDates.calendar().apply {
             timeInMillis = when {
                 isComp && compEarnedMillis != null -> compEarnedMillis
-                else -> selectedFromMillis ?: System.currentTimeMillis()
+                else -> selectedFromMillis ?: leaveDates.startOfToday()
             }
             set(Calendar.DAY_OF_MONTH, 1)
             clearTime()
         }
 
-        val currentMonthStart = Calendar.getInstance().apply {
-            timeInMillis = HrApplicationDates.startOfToday()
+        val currentMonthStart = leaveDates.calendar().apply {
+            timeInMillis = leaveDates.startOfToday()
             set(Calendar.DAY_OF_MONTH, 1)
         }
         if (displayMonth.before(currentMonthStart)) displayMonth.timeInMillis = currentMonthStart.timeInMillis
         // A selection kept from an earlier day may now be in the past.
-        var tempFrom = selectedFromMillis?.takeUnless { HrApplicationDates.isPastDay(it) }
+        var tempFrom = selectedFromMillis?.takeUnless { leaveDates.isPastDay(it) }
         var tempTo = if (tempFrom == null) null else selectedToMillis
 
         lateinit var renderCalendar: () -> Unit
@@ -735,7 +768,7 @@ class ApplyLeaveBottomSheet : BottomSheetDialogFragment() {
                 return cell
             }
 
-            val dayCalendar = Calendar.getInstance().apply { timeInMillis = dayMillis }
+            val dayCalendar = leaveDates.calendar(dayMillis)
             cell.text = dayFormat.format(dayCalendar.time)
 
             val from = tempFrom
@@ -746,7 +779,7 @@ class ApplyLeaveBottomSheet : BottomSheetDialogFragment() {
             // For comp-off, the earned day itself is not selectable.
             val isEarnedDay = isComp && compEarnedMillis != null && sameDay(dayMillis, compEarnedMillis)
             // Leave can't be applied for a past day.
-            val isPast = HrApplicationDates.isPastDay(dayMillis)
+            val isPast = leaveDates.isPastDay(dayMillis)
             val selectable = inCurrentMonth && !isEarnedDay && !isPast
 
             when {
@@ -761,7 +794,7 @@ class ApplyLeaveBottomSheet : BottomSheetDialogFragment() {
                     cell.setBackgroundResource(R.drawable.bg_leave_day_range)
                     cell.setTextColor(ContextCompat.getColor(requireContext(), R.color.lt_foreground_primary))
                 }
-                sameDay(dayMillis, System.currentTimeMillis()) -> {
+                leaveDates.isToday(dayMillis) -> {
                     // Today — accent ring so the user can orient without it
                     // reading as a selection.
                     cell.setBackgroundResource(R.drawable.bg_leave_day_today)
@@ -910,17 +943,11 @@ class ApplyLeaveBottomSheet : BottomSheetDialogFragment() {
     private fun parseErrorMessage(error: Throwable): String = HrApplicationError.message(error, "Leave")
 
     private fun sameDay(firstMillis: Long, secondMillis: Long): Boolean {
-        val first = Calendar.getInstance().apply { timeInMillis = firstMillis }
-        val second = Calendar.getInstance().apply { timeInMillis = secondMillis }
-        return first.get(Calendar.YEAR) == second.get(Calendar.YEAR) &&
-            first.get(Calendar.DAY_OF_YEAR) == second.get(Calendar.DAY_OF_YEAR)
+        return leaveDates.sameDay(firstMillis, secondMillis)
     }
 
     private fun Calendar.clearTime() {
-        set(Calendar.HOUR_OF_DAY, 0)
-        set(Calendar.MINUTE, 0)
-        set(Calendar.SECOND, 0)
-        set(Calendar.MILLISECOND, 0)
+        leaveDates.clearTime(this)
     }
 
     private fun dp(value: Int): Int {
@@ -930,6 +957,12 @@ class ApplyLeaveBottomSheet : BottomSheetDialogFragment() {
     companion object {
         const val RESULT_KEY_APPLIED = "apply_leave_applied_result"
         
-        fun newInstance(): ApplyLeaveBottomSheet = ApplyLeaveBottomSheet()
+        fun newInstance(unpaidUnavailable: Boolean = false, balanceOwner: String? = null): ApplyLeaveBottomSheet =
+            ApplyLeaveBottomSheet().apply {
+                arguments = Bundle().apply {
+                    putBoolean("unpaid_unavailable", unpaidUnavailable)
+                    putString("balance_owner", balanceOwner)
+                }
+            }
     }
 }

@@ -26,4 +26,16 @@ class HrApplicationDatesTest {
         assertFalse(HrApplicationDates.isPastIsoDate("2026-12-01", now, ist))
         assertFalse(HrApplicationDates.isPastIsoDate("not-a-date", now, ist))
     }
+
+    @Test fun permissionDayUsesIstEvenWhenDeviceIsOnThePreviousDate() {
+        val original = TimeZone.getDefault()
+        try {
+            TimeZone.setDefault(TimeZone.getTimeZone("America/New_York"))
+            val midnightIst = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssX", java.util.Locale.US)
+                .parse("2026-11-30T19:00:00Z")!!.time
+            assertEquals("2026-12-01", HrApplicationDates.todayIso(midnightIst))
+            assertTrue(HrApplicationDates.isPastIsoDate("2026-11-30", midnightIst))
+            assertFalse(HrApplicationDates.isPastIsoDate("2026-12-01", midnightIst))
+        } finally { TimeZone.setDefault(original) }
+    }
 }

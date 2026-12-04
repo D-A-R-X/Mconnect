@@ -47,6 +47,24 @@ class LeavesFragment : Fragment() {
     private val binding get() = _binding!!
     private val viewModel: LeavesViewModel by viewModels()
     private lateinit var session: SessionManager
+    private class ActionOwner(val bearer: String, val current: () -> Boolean) {
+        override fun toString() = "HrActionOwner(redacted)"
+    }
+    private var pendingRejectOwner: Pair<String, ActionOwner>? = null
+
+    /** Captured from the rendered row, never rebound to a later account/view. */
+    private fun actionOwner(): ActionOwner? {
+        val originalView = view ?: return null
+        val originalLifecycle = viewLifecycleOwnerLiveData.value ?: return null
+        val token = session.token?.takeIf { it.isNotBlank() } ?: return null
+        val actor = session.staffId?.takeIf { it.isNotBlank() } ?: return null
+        val bearer = session.bearerToken
+        return ActionOwner(bearer) {
+            isAdded && _binding != null && view === originalView &&
+                originalLifecycle.lifecycle.currentState.isAtLeast(Lifecycle.State.CREATED) &&
+                session.token == token && session.staffId == actor
+        }
+    }
     private var screenMode: String = MODE_HISTORY
     private var activeScope: LeaveScope = LeaveScope.MY
     private var focusedEntityId: String? = null
@@ -65,7 +83,15 @@ class LeavesFragment : Fragment() {
     private var leavesFilteredCount: Int = 0
     private val leavesPager = com.manjugroups.m_connect.ui.common.InfiniteScrollPager(
         onLoadMore = { if (_binding != null) renderState(viewModel.uiState.value) },
+        onEndReached = { viewModel.loadNextPage(if (screenMode == MODE_APPROVAL) 1 else activeScope.ordinal) },
     )
+
+    private fun canReviewLeaves() = session.hasPermission("leaves.approve") || viewModel.uiState.value.teamLeaves.isNotEmpty()
+    private fun loadLeaves(force: Boolean = false) = viewModel.load(session.bearerToken, session.hasPermission("leaves.approve"),
+        filterFromDate, filterToDate,
+        if (historyFilter == HistoryFilter.REVIEW) "pending" else historyFilter.name.lowercase(Locale.US),
+        filterLeaveType, filterStaffId, force = force, canViewAll = session.hasPermission("leaves.viewAll"),
+        selfStaffId = session.staffId, effectiveAdmin = session.isAdmin)
 
     companion object {
         private const val ARG_MODE = "mode"
@@ -113,12 +139,16 @@ class LeavesFragment : Fragment() {
         childFragmentManager.setFragmentResultListener(REJECT_RESULT_KEY, viewLifecycleOwner) { _, bundle ->
             val id = bundle.getString(com.manjugroups.m_connect.ui.common.RejectWithReasonBottomSheet.KEY_ITEM_ID).orEmpty()
             val reason = bundle.getString(com.manjugroups.m_connect.ui.common.RejectWithReasonBottomSheet.KEY_REASON).orEmpty()
-            if (id.isNotEmpty()) {
+            val pending = pendingRejectOwner
+            pendingRejectOwner = null
+            if (id.isNotEmpty() && pending != null && pending.first == id && pending.second.current()) {
+                val owner = pending.second
                 viewModel.rejectLeave(
-                    session.bearerToken,
+                    owner.bearer,
                     id,
                     reason.ifBlank { "Rejected" },
                     session.hasPermission("leaves.approve"),
+                    owner.current,
                 )
             }
         }
@@ -142,24 +172,20 @@ class LeavesFragment : Fragment() {
                 HistoryFilter.entries.firstOrNull { it.name == value }
             } ?: HistoryFilter.REVIEW
             binding.filterRow.selectTab(historyFilter.ordinal)
-            viewModel.load(
-                session.bearerToken,
-                session.hasPermission("leaves.approve"),
-                filterFromDate,
-                filterToDate,
-                if (historyFilter == HistoryFilter.REVIEW) "pending" else historyFilter.name.lowercase(Locale.US),
-                filterLeaveType,
-                filterStaffId,
-            )
+            loadLeaves()
         }
         binding.btnApplyLeave.setOnClickListener {
             parentFragmentManager.setFragmentResultListener(ApplyLeaveBottomSheet.RESULT_KEY_APPLIED, viewLifecycleOwner) { _, bundle ->
                 val success = bundle.getBoolean("success", false)
                 if (success) {
-                    viewModel.load(session.bearerToken, session.hasPermission("leaves.approve"), force = true)
+                    loadLeaves(force = true)
                 }
             }
-            ApplyLeaveBottomSheet.newInstance().showOnce(parentFragmentManager, "apply_leave_sheet")
+            val state = viewModel.uiState.value
+            val unpaidUnavailable = viewModel.matchesViewer(session.bearerToken, session.staffId) &&
+                !HrApplyAvailability.leave(state.balanceLoaded, state.unpaidLimit, state.unpaidRemaining).available
+            ApplyLeaveBottomSheet.newInstance(unpaidUnavailable, session.staffId)
+                .showOnce(parentFragmentManager, "apply_leave_sheet")
         }
 
         val year = Calendar.getInstance().get(Calendar.YEAR)
@@ -177,7 +203,7 @@ class LeavesFragment : Fragment() {
             binding.leavesRefresh.isEnabled = true
             binding.filterRow.visibility = View.VISIBLE
             setupFilterTabs()
-            if (canApprove) {
+            if (canApprove || session.hasPermission("leaves.viewAll")) {
                 binding.dropdownScopeSelector.visibility = View.VISIBLE
                 binding.dropdownScopeSelector.setOnClickListener {
                     showScopePopupMenu(it)
@@ -189,13 +215,13 @@ class LeavesFragment : Fragment() {
 
         collectState()
         collectEvents()
-        viewModel.load(session.bearerToken, canApprove)
+        loadLeaves()
 
         // Pull-to-refresh re-runs viewModel.load() so balance + history
         // come back fresh. The spinner is dismissed in collectState() the
         // moment the next non-loading state lands.
         binding.leavesRefresh.setupPullToRefresh {
-            viewModel.load(session.bearerToken, session.hasPermission("leaves.approve"))
+            loadLeaves(force = true)
         }
 
         // Infinite scroll: grow the render window by a page as the user nears
@@ -209,6 +235,7 @@ class LeavesFragment : Fragment() {
             historyFilter.ordinal
         ) { position ->
             historyFilter = HistoryFilter.values()[position]
+            loadLeaves()
             renderState(viewModel.uiState.value)
         }
     }
@@ -222,7 +249,14 @@ class LeavesFragment : Fragment() {
     }
 
     private fun renderState(state: LeavesState) {
-        val canApprove = session.hasPermission("leaves.approve")
+        val canApprove = canReviewLeaves()
+        val myLeaves = state.myLeaves.filter { !session.staffId.isNullOrBlank() && it.staffId == session.staffId }
+        val canReadOther = canApprove || session.hasPermission("leaves.viewAll")
+        if (activeScope == LeaveScope.ALL && !session.hasPermission("leaves.viewAll")) activeScope = LeaveScope.MY
+        if (screenMode == MODE_HISTORY) {
+            binding.dropdownScopeSelector.visibility = if (canReadOther) View.VISIBLE else View.GONE
+            binding.dropdownScopeSelector.setOnClickListener { showScopePopupMenu(it) }
+        }
         
         // Update red dot in dropdown if visible
         if (screenMode == MODE_HISTORY && canApprove) {
@@ -234,18 +268,18 @@ class LeavesFragment : Fragment() {
         // datasets (previously both showed the all-leaves set, so Team was
         // wrong for viewAll users).
         val displayLeaves = if (screenMode == MODE_APPROVAL) {
-            filterHistoryLeaves(state.pendingApprovals)
+            filterHistoryLeaves(state.teamLeaves)
         } else {
-            if (canApprove && activeScope != LeaveScope.MY) {
+            if (canReadOther && activeScope != LeaveScope.MY) {
                 filterHistoryLeaves(scopedApprovals(state))
             } else {
-                filterHistoryLeaves(state.myLeaves)
+                filterHistoryLeaves(myLeaves)
             }
         }
         val isLoading = when {
-            screenMode == MODE_APPROVAL -> state.isAllLoading
+            screenMode == MODE_APPROVAL -> state.isTeamLoading
             activeScope == LeaveScope.TEAM && canApprove -> state.isTeamLoading
-            activeScope == LeaveScope.ALL && canApprove -> state.isAllLoading
+            activeScope == LeaveScope.ALL && canReadOther -> state.isAllLoading
             else -> state.isLoading
         }
 
@@ -254,7 +288,7 @@ class LeavesFragment : Fragment() {
             // Cancelled leaves are dropped entirely — only Review / Approved /
             // Rejected are surfaced (matching the web).
             val listForCounts =
-                (if (canApprove && activeScope != LeaveScope.MY) scopedApprovals(state) else state.myLeaves)
+                (if (canReadOther && activeScope != LeaveScope.MY) scopedApprovals(state) else myLeaves)
                     .filterNot { it.status?.trim()?.lowercase(Locale.getDefault()) == "cancelled" }
             val reviewCount = listForCounts.count { bucketForStatus(it.status) == StatusBucket.REVIEW }
             val approvedCount = listForCounts.count { bucketForStatus(it.status) == StatusBucket.APPROVED }
@@ -281,7 +315,7 @@ class LeavesFragment : Fragment() {
             button = binding.btnApplyLeave,
             label = binding.tvApplyLeave,
             reason = binding.tvApplyLeaveReason,
-            state = HrApplyAvailability.leave(
+            state = HrApplyAvailability.leaveEntry(
                 loaded = state.balanceLoaded,
                 unpaidLimit = state.unpaidLimit,
                 unpaidRemaining = state.unpaidRemaining,
@@ -322,15 +356,8 @@ class LeavesFragment : Fragment() {
         // history, growing as the user scrolls. Reset the window whenever the
         // tab (historyFilter), scope, screen, or the underlying source list
         // (a new fetch / approval action) changes — keyed off source identity.
-        val sourceForWindow = if (screenMode == MODE_APPROVAL) {
-            state.pendingApprovals
-        } else if (canApprove && activeScope != LeaveScope.MY) {
-            scopedApprovals(state)
-        } else {
-            state.myLeaves
-        }
         leavesFilteredCount = displayLeaves.size
-        val windowCtx = "$screenMode|$activeScope|$historyFilter|${System.identityHashCode(sourceForWindow)}"
+        val windowCtx = "$screenMode|$activeScope|$historyFilter|$filterFromDate|$filterToDate|$filterStaffId|$filterLeaveType|${session.staffId}"
         if (windowCtx != leavesWindowCtx) {
             leavesWindowCtx = windowCtx
             leavesPager.reset()
@@ -360,8 +387,8 @@ class LeavesFragment : Fragment() {
     private fun collectEvents() {
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
-                viewModel.event.collect { msg ->
-                    toastSafe(msg)
+                viewModel.event.collect { notice ->
+                    notice.deliver { toastSafe(it) }
                 }
             }
         }
@@ -392,10 +419,9 @@ class LeavesFragment : Fragment() {
     }
 
     private fun currentLeaveSource(state: LeavesState): List<LeaveData> {
-        val canApprove = session.hasPermission("leaves.approve")
-        return if (screenMode == MODE_APPROVAL) state.pendingApprovals
-        else if (canApprove && activeScope != LeaveScope.MY) scopedApprovals(state)
-        else state.myLeaves
+        return if (screenMode == MODE_APPROVAL) state.teamLeaves
+        else if (activeScope != LeaveScope.MY) scopedApprovals(state)
+        else state.myLeaves.filter { !session.staffId.isNullOrBlank() && it.staffId == session.staffId }
     }
 
     private fun showAdvancedFilters() {
@@ -466,6 +492,7 @@ class LeavesFragment : Fragment() {
         val statusFmt = SimpleDateFormat("d MMM yyyy", Locale.getDefault())
 
         fun bindCard(leave: LeaveData): View {
+            val ownerAtBind = actionOwner()
             val card = LayoutInflater.from(requireContext())
                 .inflate(R.layout.item_leave, binding.leaveList, false)
 
@@ -614,23 +641,28 @@ class LeavesFragment : Fragment() {
                     leave.staffId == session.staffId
                 when (bucket) {
                     StatusBucket.REVIEW -> {
-                        if (isOwnLeave) {
+                        if (isOwnLeave || !LeaveRowAccess.canAct(leave, session.staffId, session.isAdmin, session.hasPermission("leaves.approve"))) {
                             actionRow.visibility = View.GONE
                         } else {
                             layoutTeamReviewActions.visibility = View.VISIBLE
                             btnTeamAccepted.visibility = View.GONE
                             btnTeamRejected.visibility = View.GONE
                             approveButton.setOnClickListener {
+                                val owner = ownerAtBind ?: return@setOnClickListener
+                                if (!owner.current()) return@setOnClickListener
                                 leave.id?.let { id ->
                                     viewModel.approveLeave(
-                                        session.bearerToken,
+                                        owner.bearer,
                                         id,
-                                        session.hasPermission("leaves.approve")
+                                        session.hasPermission("leaves.approve"),
+                                        owner.current,
                                     )
                                 }
                             }
                             rejectButton.setOnClickListener {
-                                leave.id?.let { id -> showRejectDialog(id) }
+                                val owner = ownerAtBind ?: return@setOnClickListener
+                                if (!owner.current()) return@setOnClickListener
+                                leave.id?.let { id -> showRejectDialog(id, owner) }
                             }
                         }
                     }
@@ -651,7 +683,8 @@ class LeavesFragment : Fragment() {
 
             // Show delete icon on the user's own leave cards (history mode only)
             val deleteBtn = card.findViewById<View>(R.id.btnDeleteLeave)
-            if (!approvalMode && leave.id != null) {
+            if (!approvalMode && activeScope == LeaveScope.MY && screenMode == MODE_HISTORY && leave.id != null &&
+                LeaveRowAccess.canCancel(leave, session.staffId, HrApplicationDates.todayIso(zone = java.util.TimeZone.getTimeZone("Asia/Kolkata")))) {
                 deleteBtn.visibility = View.VISIBLE
                 if (isCancelled) {
                     deleteBtn.isEnabled = false
@@ -661,7 +694,7 @@ class LeavesFragment : Fragment() {
                     deleteBtn.isEnabled = true
                     deleteBtn.alpha = 1.0f
                     deleteBtn.setOnClickListener {
-                        showCancelLeaveDialog(leave.id)
+                        ownerAtBind?.takeIf { it.current() }?.let { showCancelLeaveDialog(leave.id, it) }
                     }
                 }
             } else {
@@ -752,7 +785,9 @@ class LeavesFragment : Fragment() {
         }
     }
 
-    private fun showRejectDialog(leaveId: String) {
+    private fun showRejectDialog(leaveId: String, owner: ActionOwner) {
+        if (!owner.current()) return
+        pendingRejectOwner = leaveId to owner
         com.manjugroups.m_connect.ui.common.RejectWithReasonBottomSheet.newInstance(
             itemId = leaveId,
             resultKey = REJECT_RESULT_KEY,
@@ -761,7 +796,8 @@ class LeavesFragment : Fragment() {
         ).showOnce(childFragmentManager, "reject_leave")
     }
 
-    private fun showCancelLeaveDialog(leaveId: String) {
+    private fun showCancelLeaveDialog(leaveId: String, owner: ActionOwner) {
+        if (!owner.current()) return
         val dialog = android.app.Dialog(requireContext())
         dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
         val dialogView = LayoutInflater.from(requireContext()).inflate(R.layout.dialog_cancel_leave, null)
@@ -778,9 +814,10 @@ class LeavesFragment : Fragment() {
         dialogView.findViewById<View>(R.id.btnDialogConfirm).setOnClickListener {
             dialog.dismiss()
             viewModel.cancelLeave(
-                session.bearerToken,
+                owner.bearer,
                 leaveId,
-                session.hasPermission("leaves.approve")
+                session.hasPermission("leaves.approve"),
+                owner.current,
             )
         }
 
@@ -845,6 +882,8 @@ class LeavesFragment : Fragment() {
         val menuTeam = popupView.findViewById<View>(R.id.menuTeamLeaves)
         val tvMenuTeam = popupView.findViewById<TextView>(R.id.tvMenuTeamLeaves)
         val menuAll = popupView.findViewById<TextView>(R.id.menuAllLeaves)
+        menuTeam.visibility = if (canReviewLeaves()) View.VISIBLE else View.GONE
+        menuAll?.visibility = if (session.hasPermission("leaves.viewAll")) View.VISIBLE else View.GONE
 
         // Figma keeps all items in Inter Regular — highlight the active
         // item with the accent blue, others stay #061D3D.
@@ -910,6 +949,7 @@ class LeavesFragment : Fragment() {
     private fun switchScope(scope: LeaveScope) {
         activeScope = scope
         filterStaffId = null
+        loadLeaves()
         if (scope == LeaveScope.MY) {
             binding.tvBalanceTitle.text = "Total Leave"
             binding.tvSelectedScope.text = "My Leaves"
@@ -941,6 +981,7 @@ class LeavesFragment : Fragment() {
     }
 
     override fun onDestroyView() {
+        pendingRejectOwner = null
         super.onDestroyView()
         stopSkeletonPulse()
         _binding = null

@@ -6,6 +6,12 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class HrApplyAvailabilityTest {
+    @Test fun unpaidZeroDoesNotBlockEntryToAnotherAvailableOrUnknownCategory() {
+        assertFalse(HrApplyAvailability.leave(true, 0.0, 0.0).available)
+        assertTrue(HrApplyAvailability.leaveEntry(true, 0.0, 0.0).available)
+        assertTrue(HrApplyAvailability.leaveEntry(true, 0.0, 0.0, true, 1).available)
+        assertFalse(HrApplyAvailability.leaveEntry(true, 0.0, 0.0, true, 0).available)
+    }
 
     // --- Permission ------------------------------------------------------------
 

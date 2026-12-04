@@ -10,9 +10,12 @@ import kotlin.coroutines.Continuation
 import kotlin.coroutines.intrinsics.startCoroutineUninterceptedOrReturn
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -45,10 +48,11 @@ class HrLoadingTest(private val leave: Boolean) {
         block.startCoroutineUninterceptedOrReturn(args.last() as Continuation<Any?>)
     } as ApiService
     private lateinit var vm: ViewModel
+    private var period = "2026-11"
 
     @Before fun setup() {
         Dispatchers.setMain(dispatcher)
-        vm = if (leave) LeavesViewModel(api) else PermissionsViewModel(api)
+        vm = if (leave) LeavesViewModel(api, { period }) else PermissionsViewModel(api, { period })
         store.put("hr", vm)
     }
 
@@ -91,6 +95,105 @@ class HrLoadingTest(private val leave: Boolean) {
         "getPermissionUsage" -> PermissionUsageResponse(true, usedHours = 0.5, limitHours = 2.5, count = 1)
         "getPendingLeaveApprovals", "getPendingPermissionApprovals" -> history("approval")
         else -> error("Unexpected $name")
+    }
+
+    @Test fun realViewModelsLoadTheNextCursorWithoutDroppingStatusOrDateFilters() = runTest(dispatcher) {
+        handler = { name, args ->
+            if (name == historyMethod) {
+                val cursor = args[args.size - 2] as? String
+                val json = if (leave) {
+                    """{"success":true,"leaves":[{"_id":"${if (cursor == null) "first" else "second"}"}],"hasMore":${cursor == null},"nextCursor":${if (cursor == null) "\"100\"" else "null"}}"""
+                } else {
+                    """{"success":true,"permissions":[{"_id":"${if (cursor == null) "first" else "second"}"}],"hasMore":${cursor == null},"nextCursor":${if (cursor == null) "\"100\"" else "null"}}"""
+                }
+                if (leave) Gson().fromJson(json, MyLeavesResponse::class.java)
+                else Gson().fromJson(json, MyPermissionsResponse::class.java)
+            } else optional(name)
+        }
+        when (val model = vm) {
+            is LeavesViewModel -> model.load("Bearer local-test", true, fromDate = "2026-12-01", toDate = "2026-12-02", status = "approved")
+            is PermissionsViewModel -> model.load("Bearer local-test", true, fromDate = "2026-12-01", toDate = "2026-12-02", status = "approved", selfStaffId = "viewer")
+        }
+        runCurrent()
+        when (val model = vm) {
+            is LeavesViewModel -> model.loadNextPage(0)
+            is PermissionsViewModel -> model.loadNextPage(0)
+        }
+        runCurrent()
+        assertEquals(listOf("first", "second"), ids())
+        val reads = calls.filter { it.first == historyMethod }.map { it.second }
+        assertEquals(2, reads.size)
+        assertEquals(reads[0].dropLast(2), reads[1].dropLast(2))
+        assertEquals("100", reads[1][reads[1].size - 2])
+        if (!leave) assertEquals("viewer", reads[1][1])
+    }
+
+    @Test fun approveGrantDoesNotLoadAllWhileViewAllOnlyCanReadWithoutMutatorGrant() = runTest(dispatcher) {
+        handler = { name, _ -> if (name == historyMethod) history("mine") else optional(name) }
+        when (val model = vm) {
+            is LeavesViewModel -> model.load("Bearer a", true, canViewAll = false)
+            is PermissionsViewModel -> model.load("Bearer a", true, canViewAll = false)
+        }
+        runCurrent()
+        val pending = if (leave) "getPendingLeaveApprovals" else "getPendingPermissionApprovals"
+        fun allReads() = calls.filter { it.first == pending && if (leave) it.second[1] != true else it.second[2] == true }
+        assertEquals(0, allReads().size)
+        when (val model = vm) {
+            is LeavesViewModel -> model.load("Bearer a", false, canViewAll = true)
+            is PermissionsViewModel -> model.load("Bearer a", false, canViewAll = true)
+        }
+        runCurrent()
+        assertEquals(1, allReads().size)
+    }
+
+    @Test fun newIstMonthCannotKeepThePreviousPeriodsBalanceAfterAReadFailure() = runTest(dispatcher) {
+        handler = { name, _ -> if (name == historyMethod) history("mine") else optional(name) }
+        load(); runCurrent()
+        assertTrue(balanceLoaded())
+        period = "2026-12"
+        handler = { name, _ ->
+            when (name) {
+                historyMethod -> history("new-month")
+                totalsMethod -> throw IOException("Synthetic unavailable")
+                else -> optional(name)
+            }
+        }
+        load(); runCurrent()
+        assertFalse(balanceLoaded())
+    }
+
+    @Test fun aTotalsReplyAcrossIstMidnightCannotBecomeTheNewMonthsBalance() = runTest(dispatcher) {
+        val totals = CompletableDeferred<Unit>()
+        handler = { name, _ -> when (name) {
+            historyMethod -> history("mine")
+            totalsMethod -> { totals.await(); optional(name) }
+            else -> optional(name)
+        } }
+        load(); runCurrent()
+        period = "2026-12"
+        totals.complete(Unit); runCurrent()
+        assertFalse(balanceLoaded())
+    }
+
+    @Test fun failedReviewAndAllReadsAreVisibleWhileMyHistoryRemainsUsable() = runTest(dispatcher) {
+        val errors = mutableListOf<String>()
+        val events = when (val model = vm) {
+            is LeavesViewModel -> model.event
+            is PermissionsViewModel -> model.event
+            else -> error("Unknown model")
+        }
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            events.collect { notice -> notice.deliver { errors += it } }
+        }
+        handler = { name, _ -> when (name) {
+            historyMethod -> history("mine")
+            "getPendingLeaveApprovals", "getPendingPermissionApprovals" -> throw IOException("Synthetic unavailable")
+            else -> optional(name)
+        } }
+        load(); runCurrent()
+        assertEquals(listOf("mine"), ids())
+        assertEquals(2, errors.size)
+        assertEquals(listOf(false, false, false), loading())
     }
 
     @Test fun historyRendersBeforeOptionalReadsAndEachScopeFinishesIndependently() = runTest(dispatcher) {

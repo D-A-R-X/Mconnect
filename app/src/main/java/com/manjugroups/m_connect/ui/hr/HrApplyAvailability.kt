@@ -50,6 +50,12 @@ object HrApplyAvailability {
     }
 
     /** Compensatory Off can be picked only when at least one credit exists. */
+    fun leaveEntry(loaded: Boolean, unpaidLimit: Double?, unpaidRemaining: Double?,
+                   creditsFetched: Boolean = false, creditCount: Int = 0): State {
+        val unpaid = leave(loaded, unpaidLimit, unpaidRemaining)
+        return if (unpaid.available || compOffAvailable(creditsFetched, creditCount)) AVAILABLE else unpaid
+    }
+
     fun compOffAvailable(creditsLoaded: Boolean, creditCount: Int): Boolean =
         !creditsLoaded || creditCount > 0
 }
