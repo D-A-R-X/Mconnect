@@ -27,12 +27,12 @@ internal object HrApplicationDates {
         dayMillis < startOfToday(now, zone)
 
     /** A `yyyy-MM-dd` date before today; unparseable values are not called past. */
-    fun isPastIsoDate(iso: String, now: Long = System.currentTimeMillis(), zone: TimeZone = TimeZone.getDefault()): Boolean {
+    fun isPastIsoDate(iso: String, now: Long = System.currentTimeMillis(), zone: TimeZone = TimeZone.getTimeZone("Asia/Kolkata")): Boolean {
         val format = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = zone; isLenient = false }
         val day = runCatching { format.parse(iso)?.time }.getOrNull() ?: return false
         return isPastDay(day, now, zone)
     }
 
-    fun todayIso(now: Long = System.currentTimeMillis(), zone: TimeZone = TimeZone.getDefault()): String =
+    fun todayIso(now: Long = System.currentTimeMillis(), zone: TimeZone = TimeZone.getTimeZone("Asia/Kolkata")): String =
         SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = zone }.format(now)
 }

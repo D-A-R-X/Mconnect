@@ -35,6 +35,10 @@ import java.util.Locale
 import com.manjugroups.m_connect.ui.common.showOnce
 
 class ApplyPermissionBottomSheet : BottomSheetDialogFragment() {
+    private var formToken: String? = null
+    private var formStaffId: String? = null
+    private fun isCurrentForm() = !formToken.isNullOrBlank() && !formStaffId.isNullOrBlank() &&
+        session.token == formToken && session.staffId == formStaffId
 
     private lateinit var session: SessionManager
     private val api = ApiService.create()
@@ -87,6 +91,8 @@ class ApplyPermissionBottomSheet : BottomSheetDialogFragment() {
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
         session = SessionManager(requireContext())
+        if (formToken == null) { formToken = session.token; formStaffId = session.staffId }
+        if (!isCurrentForm()) { dismissAllowingStateLoss(); return }
 
         val fieldPermissionDate = view.findViewById<View>(R.id.fieldPermissionDate)
         val fieldPermissionDuration = view.findViewById<View>(R.id.fieldPermissionDuration)
@@ -172,6 +178,7 @@ class ApplyPermissionBottomSheet : BottomSheetDialogFragment() {
     }
 
     private fun loadShift() {
+        if (!isCurrentForm()) return
         val date = selectedDate ?: return
         val requestId = ++shiftRequestId
         shiftJob?.cancel()
@@ -181,17 +188,17 @@ class ApplyPermissionBottomSheet : BottomSheetDialogFragment() {
         updateSubmitButtonState()
         shiftJob = viewLifecycleOwner.lifecycleScope.launch {
             try {
-                val staffId = session.staffId?.takeIf { it.isNotBlank() }
+                val staffId = formStaffId?.takeIf { it.isNotBlank() }
                     ?: error("Sign in again to load your staff shift.")
-                val response = withTimeoutOrNull(10_000) { api.getTodayShift(session.bearerToken, staffId, date) }
+                val response = withTimeoutOrNull(10_000) { api.getTodayShift("Bearer $formToken", staffId, date) }
                     ?: error("Shift lookup timed out. Please retry.")
-                if (shiftRequestId == requestId) shiftTiming = PermissionShiftTiming.resolve(response, date)
+                if (isCurrentForm() && shiftRequestId == requestId) shiftTiming = PermissionShiftTiming.resolve(response, date)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (shiftRequestId == requestId) shiftError = HrApplicationError.message(e, "Shift")
+                if (isCurrentForm() && shiftRequestId == requestId) shiftError = HrApplicationError.message(e, "Shift")
             } finally {
-                if (shiftRequestId == requestId) {
+                if (isCurrentForm() && shiftRequestId == requestId) {
                     shiftLoading = false
                     updateSubmitButtonState()
                 }
@@ -262,7 +269,7 @@ class ApplyPermissionBottomSheet : BottomSheetDialogFragment() {
     }
 
     private fun submitPermission() {
-        if (isSubmitting || applicationSubmitted) return
+        if (isSubmitting || applicationSubmitted || !isCurrentForm()) return
         val date = selectedDate
         val from = selectedFromTime
         val to = selectedToTime
@@ -295,8 +302,9 @@ class ApplyPermissionBottomSheet : BottomSheetDialogFragment() {
 
         viewLifecycleOwner.lifecycleScope.launch {
             try {
+                if (!isCurrentForm()) return@launch
                 val resp = api.applyPermission(
-                    session.bearerToken,
+                    "Bearer $formToken",
                     ApplyPermissionRequest(
                         date = date,
                         fromTime = from,
@@ -304,6 +312,7 @@ class ApplyPermissionBottomSheet : BottomSheetDialogFragment() {
                         reason = reason,
                     )
                 )
+                if (!isCurrentForm()) return@launch
                 if (resp.success) {
                     onPermissionApplied()
                 } else {
@@ -312,6 +321,7 @@ class ApplyPermissionBottomSheet : BottomSheetDialogFragment() {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                if (!isCurrentForm()) return@launch
                 // A timeout or a reasonless 5xx may still have saved the
                 // request: check the history before calling it a failure.
                 if (HrApplicationError.isAmbiguous(e) && wasPermissionSaved(date, from, to)) {
@@ -336,9 +346,12 @@ class ApplyPermissionBottomSheet : BottomSheetDialogFragment() {
 
     /** True when the server already holds this exact request (same date and times, still live). */
     private suspend fun wasPermissionSaved(date: String, from: String, to: String): Boolean = try {
-        api.getMyPermissions(session.bearerToken, fromDate = date, toDate = date).permissions.orEmpty().any {
-            it.date == date && it.fromTime == from && it.toTime == to &&
+        if (!isCurrentForm()) false else {
+        val response = api.getMyPermissions("Bearer $formToken", staffId = formStaffId, fromDate = date, toDate = date)
+        isCurrentForm() && response.success && response.permissions.orEmpty().any {
+            it.staffId == formStaffId && it.date == date && it.fromTime == from && it.toTime == to &&
                 it.status?.lowercase() !in setOf("rejected", "cancelled", "canceled")
+        }
         }
     } catch (e: CancellationException) {
         throw e

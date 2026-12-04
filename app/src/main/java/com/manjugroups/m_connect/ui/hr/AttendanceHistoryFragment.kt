@@ -1937,6 +1937,18 @@ class AttendanceHistoryFragment : Fragment() {
     }
 
     private fun bindTeamAttendanceCard(card: View, record: AttendanceApprovalRecord, showFines: Boolean) {
+            // Only cards from the existing authorized Team/All datasets reach
+            // this binder. Approval cards keep their separate review actions.
+            val viewer = AttendancePunchLogRead.viewerStamp(session.staffId, session.token,
+                com.manjugroups.m_connect.BuildConfig.BASE_URL)
+            card.setOnClickListener {
+                val currentViewer = AttendancePunchLogRead.viewerStamp(session.staffId, session.token,
+                    com.manjugroups.m_connect.BuildConfig.BASE_URL)
+                if (viewer != null && viewer == currentViewer && (!showFines || session.hasPermission("attendance.viewAll"))) {
+                    AttendancePunchLogSheet.newInstance(record, viewer, requiresAllAccess = showFines)
+                        .showOnce(parentFragmentManager, "attendance_punch_log")
+                }
+            }
             val searchParts = listOf(
                 record.staffName ?: "",
                 record.designation ?: "",

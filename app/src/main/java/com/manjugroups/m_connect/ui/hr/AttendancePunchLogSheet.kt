@@ -9,13 +9,21 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.os.bundleOf
+import androidx.lifecycle.lifecycleScope
 import coil.load
 import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.bottomsheet.BottomSheetDialogFragment
 import com.manjugroups.m_connect.R
+import com.manjugroups.m_connect.BuildConfig
+import com.manjugroups.m_connect.auth.SessionManager
+import com.manjugroups.m_connect.network.ApiService
+import com.manjugroups.m_connect.network.AttendanceApprovalRecord
 import com.manjugroups.m_connect.network.AttendanceRecord
 import com.manjugroups.m_connect.network.SessionData
+import com.manjugroups.m_connect.network.userMessage
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -85,7 +93,20 @@ class AttendancePunchLogSheet : BottomSheetDialogFragment() {
             dismissAllowingStateLoss()
         }
 
+        if (arguments?.getBoolean(ARG_REMOTE) == true) {
+            loadRowSessions(view)
+            return
+        }
+
+        render(view, dateIso, sessions, hasOpen, totalMinutes, penaltyReason)
+    }
+
+    private fun render(view: View, dateIso: String, sessions: List<SessionData>, hasOpen: Boolean,
+                       totalMinutes: Int, penaltyReason: String?) {
         renderHeader(view, dateIso, sessions, hasOpen, totalMinutes)
+        arguments?.getString(ARG_NAME)?.takeIf { it.isNotBlank() }?.let { name ->
+            view.findViewById<TextView>(R.id.tvPunchLogSubtitle).apply { text = "$name · $text" }
+        }
         renderPenalty(view, penaltyReason)
         renderEvents(view, sessions, dateIso)
         // The midnight job closed a session left open: say so instead of
@@ -94,6 +115,41 @@ class AttendancePunchLogSheet : BottomSheetDialogFragment() {
             val autoClosed = sessions.any { AttendanceSessions.isSyntheticClose(it, dateIso) }
             text = AttendanceSessions.AUTO_CLOSED_NOTE
             visibility = if (autoClosed) View.VISIBLE else View.GONE
+        }
+    }
+
+    private fun loadRowSessions(root: View) {
+        val session = SessionManager(requireContext())
+        val args = requireArguments()
+        val target = AttendancePunchLogRead.target(args.getString(ARG_STAFF), args.getString(ARG_DATE))
+        val expectedViewer = args.getString(ARG_VIEWER)
+        fun isCurrent(): Boolean = expectedViewer != null && expectedViewer ==
+            AttendancePunchLogRead.viewerStamp(session.staffId, session.token, BuildConfig.BASE_URL) &&
+            (!args.getBoolean(ARG_ALL) || session.hasPermission("attendance.viewAll"))
+        val message = root.findViewById<TextView>(R.id.tvPunchLogEmpty)
+        root.findViewById<TextView>(R.id.tvPunchLogTitle).text = formatDate(args.getString(ARG_DATE).orEmpty())
+        root.findViewById<TextView>(R.id.tvPunchLogSubtitle).text = args.getString(ARG_NAME).orEmpty()
+        message.visibility = View.VISIBLE
+        if (target == null || !isCurrent()) {
+            message.text = "Punch logs are unavailable for this selection. Please reopen Attendance."
+            return
+        }
+        message.text = "Loading punch logs…"
+        val bearer = session.bearerToken
+        viewLifecycleOwner.lifecycleScope.launch {
+            try {
+                val response = AttendancePunchLogRead.load(ApiService.create(), bearer, target, ::isCurrent)
+                render(root, target.date, response.sessions.orEmpty(), response.hasOpenSession == true,
+                    response.cumulativeMinutes ?: 0, args.getString(ARG_PENALTY_REASON))
+            } catch (cancelled: CancellationException) {
+                if (!isCurrent()) dismissAllowingStateLoss()
+                throw cancelled
+            } catch (error: Exception) {
+                if (isCurrent()) {
+                    message.text = error.userMessage("Unable to load punch logs. Please reopen to try again.")
+                    message.visibility = View.VISIBLE
+                } else dismissAllowingStateLoss()
+            }
         }
     }
 
@@ -143,6 +199,7 @@ class AttendancePunchLogSheet : BottomSheetDialogFragment() {
 
         val events = flatten(sessions, dateIso)
         if (events.isEmpty()) {
+            empty.text = "No punch events recorded for this day."
             empty.visibility = View.VISIBLE
             return
         }
@@ -272,6 +329,21 @@ class AttendancePunchLogSheet : BottomSheetDialogFragment() {
         private const val ARG_HAS_OPEN = "has_open"
         private const val ARG_TOTAL_MIN = "total_min"
         private const val ARG_PENALTY_REASON = "penalty_reason"
+        private const val ARG_REMOTE = "remote"
+        private const val ARG_STAFF = "staff_id"
+        private const val ARG_NAME = "staff_name"
+        private const val ARG_VIEWER = "viewer_stamp"
+        private const val ARG_ALL = "all_attendance"
+
+        fun newInstance(record: AttendanceApprovalRecord, viewerStamp: String?, requiresAllAccess: Boolean): AttendancePunchLogSheet =
+            AttendancePunchLogSheet().apply {
+                arguments = bundleOf(
+                    ARG_REMOTE to true, ARG_STAFF to record.staffId, ARG_DATE to record.date,
+                    ARG_NAME to record.staffName, ARG_VIEWER to viewerStamp,
+                    ARG_ALL to requiresAllAccess,
+                    ARG_PENALTY_REASON to record.resolvedPenaltyReason(),
+                )
+            }
 
         fun newInstance(record: AttendanceRecord): AttendancePunchLogSheet {
             // SessionData isn't Parcelable — hand the sessions through as a

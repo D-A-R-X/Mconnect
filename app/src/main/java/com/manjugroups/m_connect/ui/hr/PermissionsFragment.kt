@@ -49,6 +49,24 @@ class PermissionsFragment : Fragment() {
     private val binding get() = _binding!!
     private val viewModel: PermissionsViewModel by viewModels()
     private lateinit var session: SessionManager
+    private class ActionOwner(val bearer: String, val current: () -> Boolean) {
+        override fun toString() = "HrActionOwner(redacted)"
+    }
+    private var pendingRejectOwner: Pair<String, ActionOwner>? = null
+
+    /** Captured from the rendered row, never rebound to a later account/view. */
+    private fun actionOwner(): ActionOwner? {
+        val originalView = view ?: return null
+        val originalLifecycle = viewLifecycleOwnerLiveData.value ?: return null
+        val token = session.token?.takeIf { it.isNotBlank() } ?: return null
+        val actor = session.staffId?.takeIf { it.isNotBlank() } ?: return null
+        val bearer = session.bearerToken
+        return ActionOwner(bearer) {
+            isAdded && _binding != null && view === originalView &&
+                originalLifecycle.lifecycle.currentState.isAtLeast(Lifecycle.State.CREATED) &&
+                session.token == token && session.staffId == actor
+        }
+    }
     private var screenMode: String = MODE_HISTORY
     private var focusedEntityId: String? = null
     private var historyFilter: HistoryFilter = HistoryFilter.REVIEW
@@ -63,6 +81,18 @@ class PermissionsFragment : Fragment() {
     private var permFilteredCount = 0
     private val permPager = com.manjugroups.m_connect.ui.common.InfiniteScrollPager(
         onLoadMore = { renderState(viewModel.uiState.value) },
+        onEndReached = { viewModel.loadNextPage(if (screenMode == MODE_APPROVAL) 1 else scope.ordinal) },
+    )
+
+    private fun canReviewPermissions(): Boolean = session.hasPermission("permissions.approve") ||
+        viewModel.uiState.value.pendingApprovals.isNotEmpty()
+
+    private fun loadPermissions(force: Boolean = false) = viewModel.load(
+        session.bearerToken, canReviewPermissions(), filterFromDate, filterToDate,
+        if (historyFilter == HistoryFilter.REVIEW) "pending" else historyFilter.name.lowercase(Locale.US),
+        filterStaffId, force = force, selfStaffId = session.staffId,
+        canViewAll = session.hasPermission("permissions.viewAll"),
+        effectiveAdmin = session.isAdmin,
     )
 
     companion object {
@@ -110,12 +140,16 @@ class PermissionsFragment : Fragment() {
         childFragmentManager.setFragmentResultListener(REJECT_RESULT_KEY, viewLifecycleOwner) { _, bundle ->
             val id = bundle.getString(com.manjugroups.m_connect.ui.common.RejectWithReasonBottomSheet.KEY_ITEM_ID).orEmpty()
             val reason = bundle.getString(com.manjugroups.m_connect.ui.common.RejectWithReasonBottomSheet.KEY_REASON).orEmpty()
-            if (id.isNotEmpty()) {
+            val pending = pendingRejectOwner
+            pendingRejectOwner = null
+            if (id.isNotEmpty() && pending != null && pending.first == id && pending.second.current()) {
+                val owner = pending.second
                 viewModel.rejectPermission(
-                    session.bearerToken,
+                    owner.bearer,
                     id,
                     reason.ifBlank { "Rejected" },
                     session.hasPermission("permissions.approve"),
+                    owner.current,
                 )
             }
         }
@@ -137,20 +171,13 @@ class PermissionsFragment : Fragment() {
                 HistoryFilter.entries.firstOrNull { it.name == value }
             } ?: HistoryFilter.REVIEW
             binding.filterRow.selectTab(historyFilter.ordinal)
-            viewModel.load(
-                session.bearerToken,
-                session.hasPermission("permissions.approve"),
-                filterFromDate,
-                filterToDate,
-                if (historyFilter == HistoryFilter.REVIEW) "pending" else historyFilter.name.lowercase(Locale.US),
-                filterStaffId,
-            )
+            loadPermissions()
         }
         binding.btnApplyPermission.setOnClickListener {
             parentFragmentManager.setFragmentResultListener(ApplyPermissionBottomSheet.RESULT_KEY_APPLIED, viewLifecycleOwner) { _, bundle ->
                 val success = bundle.getBoolean("success", false)
                 if (success) {
-                    viewModel.load(session.bearerToken, session.hasPermission("permissions.approve"), force = true)
+                    loadPermissions(force = true)
                 }
             }
             ApplyPermissionBottomSheet.newInstance().showOnce(parentFragmentManager, "apply_permission_sheet")
@@ -175,7 +202,7 @@ class PermissionsFragment : Fragment() {
             // can approve. Plain employees stay on the (default) My
             // scope with no extra control on screen.
             val canApprove = session.hasPermission("permissions.approve")
-            if (canApprove) {
+            if (canApprove || session.hasPermission("permissions.viewAll")) {
                 binding.dropdownScopeSelector.visibility = View.VISIBLE
                 binding.dropdownScopeSelector.setOnClickListener { showScopePopupMenu(it) }
             } else {
@@ -196,10 +223,10 @@ class PermissionsFragment : Fragment() {
 
         collectState()
         collectEvents()
-        viewModel.load(session.bearerToken, session.hasPermission("permissions.approve"))
+        loadPermissions()
 
         binding.permissionsRefresh.setupPullToRefresh {
-            viewModel.load(session.bearerToken, session.hasPermission("permissions.approve"))
+            loadPermissions(force = true)
         }
     }
 
@@ -209,6 +236,7 @@ class PermissionsFragment : Fragment() {
             historyFilter.ordinal
         ) { position ->
             historyFilter = HistoryFilter.values()[position]
+            loadPermissions()
             renderState(viewModel.uiState.value)
         }
     }
@@ -228,6 +256,7 @@ class PermissionsFragment : Fragment() {
         scope = newScope
         filterStaffId = null
         updateScopeUi()
+        loadPermissions()
         renderState(viewModel.uiState.value)
     }
 
@@ -262,6 +291,8 @@ class PermissionsFragment : Fragment() {
         val menuTeam = popupView.findViewById<View>(R.id.menuTeamPerm)
         val tvMenuTeam = popupView.findViewById<TextView>(R.id.tvMenuTeamPerm)
         val menuAll = popupView.findViewById<View>(R.id.menuAllPerm)
+        menuTeam.visibility = if (canReviewPermissions()) View.VISIBLE else View.GONE
+        menuAll?.visibility = if (session.hasPermission("permissions.viewAll")) View.VISIBLE else View.GONE
         val tvMenuAll = popupView.findViewById<TextView>(R.id.tvMenuAllPerm)
 
         val activeColor = ContextCompat.getColor(requireContext(), R.color.chat_blue_top)
@@ -334,7 +365,13 @@ class PermissionsFragment : Fragment() {
     }
 
     private fun renderState(state: PermissionsState) {
-        val canApprove = session.hasPermission("permissions.approve")
+        val canApprove = canReviewPermissions()
+        if (scope == Scope.ALL && !session.hasPermission("permissions.viewAll")) scope = Scope.MY
+        if (scope == Scope.TEAM && !canApprove && !state.isTeamLoading) scope = Scope.MY
+        if (screenMode == MODE_HISTORY) {
+            binding.dropdownScopeSelector.visibility = if (canApprove || session.hasPermission("permissions.viewAll")) View.VISIBLE else View.GONE
+            binding.dropdownScopeSelector.setOnClickListener { showScopePopupMenu(it) }
+        }
         // Approval-mode entry from notifications still renders the
         // pendingApprovals pile with Approve/Reject buttons.
         // History-mode now routes by the user's Scope toggle:
@@ -349,14 +386,7 @@ class PermissionsFragment : Fragment() {
         // staff's row. Team / All keep the full server response since
         // those scopes are explicitly cross-staff.
         val mySelfId = session.staffId?.takeIf { it.isNotBlank() }
-        val mineOnly = state.myPermissions.filter { row ->
-            val owner = row.staffId
-            // If the row's staffId matches the logged-in user → keep.
-            // If owner is null AND staffName is blank → treat as the
-            // user's own (legacy rows without denormalised staffId).
-            (mySelfId != null && owner == mySelfId)
-                || (owner == null && row.staffName.isNullOrBlank())
-        }
+        val mineOnly = state.myPermissions.filter { PermissionRowAccess.isOwn(it, mySelfId) }
 
         val displayPermissions = if (screenMode == MODE_APPROVAL) {
             filterHistoryPermissions(state.pendingApprovals)
@@ -374,13 +404,8 @@ class PermissionsFragment : Fragment() {
         // we render only displayPermissions.take(permPager.limit). Empty-state
         // stays keyed off the FULL filtered size, not the window.
         permFilteredCount = displayPermissions.size
-        val windowSource: Any = when {
-            screenMode == MODE_APPROVAL -> state.pendingApprovals
-            scope == Scope.MY -> state.myPermissions
-            scope == Scope.TEAM -> state.pendingApprovals
-            else -> state.allApprovals
-        }
-        val windowCtx = "$screenMode|$scope|$historyFilter|${System.identityHashCode(windowSource)}"
+        // Appending a server page must not collapse the visible window to 20.
+        val windowCtx = "$screenMode|$scope|$historyFilter|$filterFromDate|$filterToDate|$filterStaffId|${session.staffId}"
         if (windowCtx != permWindowCtx) {
             permWindowCtx = windowCtx
             permPager.reset()
@@ -487,8 +512,8 @@ class PermissionsFragment : Fragment() {
     private fun collectEvents() {
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
-                viewModel.event.collect { msg ->
-                    toastSafe(msg)
+                viewModel.event.collect { notice ->
+                    notice.deliver { toastSafe(it) }
                 }
             }
         }
@@ -516,10 +541,7 @@ class PermissionsFragment : Fragment() {
 
     private fun currentPermissionSource(state: PermissionsState): List<PermissionData> {
         val selfId = session.staffId?.takeIf(String::isNotBlank)
-        val mine = state.myPermissions.filter { row ->
-            (selfId != null && row.staffId == selfId) ||
-                (row.staffId == null && row.staffName.isNullOrBlank())
-        }
+        val mine = state.myPermissions.filter { PermissionRowAccess.isOwn(it, selfId) }
         return if (screenMode == MODE_APPROVAL) state.pendingApprovals else when (scope) {
             Scope.MY -> mine
             Scope.TEAM -> state.pendingApprovals
@@ -592,6 +614,7 @@ class PermissionsFragment : Fragment() {
         val statusFmt = SimpleDateFormat("d MMM yyyy", Locale.getDefault())
 
         fun bindCard(perm: PermissionData): View {
+            val ownerAtBind = actionOwner()
             val card = LayoutInflater.from(requireContext())
                 .inflate(R.layout.item_permission, binding.permissionList, false)
 
@@ -674,22 +697,27 @@ class PermissionsFragment : Fragment() {
             // Never approve/reject your OWN permission — not even as a super
             // admin. Own rows stay visible (in review) but carry no buttons.
             val isOwnPerm = !perm.staffId.isNullOrBlank() && perm.staffId == session.staffId
-            if (approvalMode && perm.staffName != null && bucket == StatusBucket.REVIEW && !isOwnPerm) {
+            if (approvalMode && PermissionRowAccess.canAct(perm, session.staffId, session.isAdmin)) {
                 // Approve/Reject only for a team member's request that is still
                 // PENDING. Already-decided (approved/rejected) rows must show
                 // their status, not the action buttons — even in Team/All scope.
                 actionRow.visibility = View.VISIBLE
                 approveButton.setOnClickListener {
+                    val owner = ownerAtBind ?: return@setOnClickListener
+                    if (!owner.current()) return@setOnClickListener
                     perm.id?.let { id ->
                         viewModel.approvePermission(
-                            session.bearerToken,
+                            owner.bearer,
                             id,
-                            session.hasPermission("permissions.approve")
+                            session.hasPermission("permissions.approve"),
+                            owner.current,
                         )
                     }
                 }
                 rejectButton.setOnClickListener {
-                    perm.id?.let { id -> showRejectDialog(id) }
+                    val owner = ownerAtBind ?: return@setOnClickListener
+                    if (!owner.current()) return@setOnClickListener
+                    perm.id?.let { id -> showRejectDialog(id, owner) }
                 }
             } else {
                 actionRow.visibility = View.GONE
@@ -706,6 +734,7 @@ class PermissionsFragment : Fragment() {
                 && scope == Scope.MY
                 && bucket == StatusBucket.REVIEW
                 && perm.id != null
+                && PermissionRowAccess.canCancel(perm, session.staffId)
             cancelIcon.visibility = if (canCancel) View.VISIBLE else View.GONE
             if (canCancel) {
                 if (isCancelled) {
@@ -717,7 +746,7 @@ class PermissionsFragment : Fragment() {
                     cancelIcon.alpha = 1.0f
                     cancelIcon.setOnClickListener {
                         val id = perm.id ?: return@setOnClickListener
-                        showCancelPermissionDialog(id)
+                        ownerAtBind?.takeIf { it.current() }?.let { showCancelPermissionDialog(id, it) }
                     }
                 }
             } else {
@@ -744,7 +773,8 @@ class PermissionsFragment : Fragment() {
         renderChunk(0)
     }
 
-    private fun showCancelPermissionDialog(permissionId: String) {
+    private fun showCancelPermissionDialog(permissionId: String, owner: ActionOwner) {
+        if (!owner.current()) return
         val dialog = android.app.Dialog(requireContext())
         dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
         val dialogView = LayoutInflater.from(requireContext()).inflate(R.layout.dialog_cancel_leave, null)
@@ -759,9 +789,10 @@ class PermissionsFragment : Fragment() {
         dialogView.findViewById<View>(R.id.btnDialogConfirm).setOnClickListener {
             dialog.dismiss()
             viewModel.cancelPermission(
-                session.bearerToken,
+                owner.bearer,
                 permissionId,
                 session.hasPermission("permissions.approve"),
+                owner.current,
             )
         }
 
@@ -798,7 +829,9 @@ class PermissionsFragment : Fragment() {
         else String.format(Locale.getDefault(), "%.1f Hrs", hours)
     }
 
-    private fun showRejectDialog(permissionId: String) {
+    private fun showRejectDialog(permissionId: String, owner: ActionOwner) {
+        if (!owner.current()) return
+        pendingRejectOwner = permissionId to owner
         com.manjugroups.m_connect.ui.common.RejectWithReasonBottomSheet.newInstance(
             itemId = permissionId,
             resultKey = REJECT_RESULT_KEY,
@@ -839,6 +872,7 @@ class PermissionsFragment : Fragment() {
     }
 
     override fun onDestroyView() {
+        pendingRejectOwner = null
         super.onDestroyView()
         stopSkeletonPulse()
         _binding = null
