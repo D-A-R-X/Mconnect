@@ -518,9 +518,9 @@ class HrDashboardFragment : Fragment() {
                     // the history list below, in the same card style as past
                     // days, tagged "Today". See bindRecentHistoryCards.
                     binding.cardHistory1.visibility = View.GONE
-                    binding.tvPayPeriodLabel.text = state.payPeriodLabel
+                    binding.tvPayPeriodLabel.text = state.payPeriodLabel.ifBlank { "Paid Period" }
                         .ifBlank { binding.tvPayPeriodLabel.text }
-                    binding.tvPayPeriodHours.text = state.payPeriodHours
+                    binding.tvPayPeriodHours.text = if (state.payPeriodLabel.isBlank()) "--" else state.payPeriodHours
 
                     // The top "Clocked in" box was moved down into the
                     // history strip: the "Today" log card now carries the
