@@ -6,7 +6,6 @@ import android.location.Location
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.async
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
 
@@ -31,8 +30,9 @@ internal object PunchAddressLookup {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    @Volatile private var lastKey: String? = null
-    @Volatile private var last: Resolved? = null
+    private class Cached(val key: String, val value: Resolved)
+    @Volatile private var last: Cached? = null
+    private val inFlight = InFlightRead<String, Resolved?>()
 
     suspend fun resolve(context: Context, location: Location?, timeoutMs: Long = TIMEOUT_MS): String? {
         location ?: return null
@@ -49,17 +49,15 @@ internal object PunchAddressLookup {
 
     private suspend fun lookup(context: Context, latitude: Double, longitude: Double, timeoutMs: Long): Resolved? {
         val key = cacheKey(latitude, longitude)
-        if (key == lastKey) last?.let { return it }
+        last?.takeIf { it.key == key }?.let { return it.value }
         val appContext = context.applicationContext
         // Not a child of the caller: the timeout must be able to return while
         // the blocking lookup is still running.
-        val lookup = scope.async { geocode(appContext, latitude, longitude) }
-        val resolved = withTimeoutOrNull(timeoutMs) { lookup.await() }
-        if (resolved != null) {
-            last = resolved
-            lastKey = key
+        return withTimeoutOrNull(timeoutMs) {
+            inFlight.read(scope, key) {
+                geocode(appContext, latitude, longitude)?.also { last = Cached(key, it) }
+            }
         }
-        return resolved
     }
 
     internal fun cacheKey(latitude: Double, longitude: Double): String =

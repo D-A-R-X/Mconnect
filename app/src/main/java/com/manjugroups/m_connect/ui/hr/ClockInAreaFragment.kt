@@ -55,6 +55,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import java.io.File
@@ -88,6 +89,8 @@ class ClockInAreaFragment : Fragment(), OnMapReadyCallback {
     // momentary dropout doesn't dead-end the punch flow, and as the truth
     // signal for the "you are in the clock-in area" banner.
     private var lastGoodFix: Location? = null
+    private val locationReads = InFlightRead<Unit, Location?>()
+    private var homeFenceLoadJob: Job? = null
     // Bounded auto-retry when the first fix attempt comes back empty.
     private var locationAutoRetries = 0
     private var geofenceWatcherJob: Job? = null
@@ -591,15 +594,32 @@ class ClockInAreaFragment : Fragment(), OnMapReadyCallback {
 
     /** A fix taken within [FRESH_FIX_MS] is reused; otherwise a new one is fetched. */
     private suspend fun freshFixOrNull(): Location? {
-        val recent = lastGoodFix
-        if (recent != null && System.currentTimeMillis() - recent.time <= FRESH_FIX_MS) return recent
         return fetchLocationOrNull()
+    }
+
+    private fun usableRecentFix(location: Location?): Boolean {
+        location ?: return false
+        return PunchFixFreshness.isUsable(location.latitude, location.longitude,
+            location.time, System.currentTimeMillis(), FRESH_FIX_MS)
     }
 
     @android.annotation.SuppressLint("MissingPermission")
     private suspend fun fetchLocationOrNull(): Location? {
-        if (!isAdded) return lastGoodFix
-        val fusedClient = LocationServices.getFusedLocationProviderClient(requireContext())
+        if (!isAdded) return null
+        val appContext = requireContext().applicationContext
+        return locationReads.read(viewLifecycleOwner.lifecycleScope, Unit) {
+        lastGoodFix?.takeIf(::usableRecentFix)?.let { return@read it }
+        val fusedClient = LocationServices.getFusedLocationProviderClient(appContext)
+        suspend fun cachedFix(): Location? = try {
+            kotlinx.coroutines.withTimeoutOrNull(500L) { fusedClient.lastLocation.await() }
+                ?.takeIf(::usableRecentFix)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            null
+        } catch (_: Exception) { null }
+        // A recent device fix is enough; don't first wait six seconds merely
+        // to discover it as a fallback. Map/fence/camera share this one read.
+        cachedFix()?.let { lastGoodFix = it; return@read it }
         // getCurrentLocation can hang indefinitely on a cold GPS start (the
         // token was never cancelled before), which is what left this screen
         // stuck on "Unable to fetch". Give each attempt a hard deadline,
@@ -612,23 +632,24 @@ class ClockInAreaFragment : Fragment(), OnMapReadyCallback {
                     fusedClient.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, cts.token)
                         .await()
                 } ?: run { cts.cancel(); null }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                null
             } catch (_: Exception) {
+                null
+            } finally {
                 cts.cancel()
-                null
             }
-            val fix = current ?: try {
-                fusedClient.lastLocation.await()
-            } catch (_: Exception) {
-                null
-            }
-            if (fix != null && !(fix.latitude == 0.0 && fix.longitude == 0.0)) {
+            val fix = current?.takeIf(::usableRecentFix) ?: cachedFix()
+            if (fix != null) {
                 lastGoodFix = fix
-                return fix
+                return@read fix
             }
         }
         // Both attempts dry — an earlier fix from this screen is still far
         // better than dead-ending the flow.
-        return lastGoodFix
+        lastGoodFix?.takeIf(::usableRecentFix)
+        }
     }
 
     // ── Home geofence enforcement (same shape as HrDashboardFragment) ──
@@ -642,13 +663,17 @@ class ClockInAreaFragment : Fragment(), OnMapReadyCallback {
     private fun loadHomeFence() {
         val token = session.bearerToken
         if (token.isBlank()) return
-        viewLifecycleOwner.lifecycleScope.launch {
+        if (homeFenceLoadJob?.isActive == true) return
+        val originalView = _binding?.root ?: return
+        homeFenceLoadJob = viewLifecycleOwner.lifecycleScope.launch {
             val snapshot = try {
                 api.getHomeFence(token)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (_: Exception) {
                 null
             }
-            if (_binding == null) return@launch
+            if (_binding?.root !== originalView || session.bearerToken != token) return@launch
             homeFence = snapshot?.fence?.takeIf { it.enabled }
             refreshGeofenceState()
         }

@@ -130,6 +130,7 @@ class AttendanceFlowViewModel(
 
     private val _uiState = MutableStateFlow(AttendanceFlowState())
     private val submission = AttendanceSubmissionGate()
+    private val monthReads = InFlightRead<Triple<String, String, String>, com.manjugroups.m_connect.network.MyAttendanceResponse>()
 
     /**
      * The last punch the server confirmed, and when. For [CONFIRMED_PUNCH_GRACE_MS]
@@ -139,6 +140,7 @@ class AttendanceFlowViewModel(
      */
     private var confirmedPunch: Pair<PunchMode, Long>? = null
     private var catchUpRefreshes = 0
+    private var loadGeneration = 0L
     val uiState: StateFlow<AttendanceFlowState> = _uiState.asStateFlow()
 
     private val _events = MutableSharedFlow<AttendanceFlowEvent>(extraBufferCapacity = 1)
@@ -146,7 +148,11 @@ class AttendanceFlowViewModel(
 
     fun loadTodayAttendance(token: String, context: Context? = null) {
         val appCtx = context?.applicationContext
+        val generation = ++loadGeneration
+        fun canPublish(): Boolean = generation == loadGeneration &&
+            (appCtx == null || SessionManager(appCtx).bearerToken == token)
         viewModelScope.launch {
+            if (!canPublish()) return@launch
             // Cache-first: on the very first load of a cold start, paint the
             // last-known-good status from disk immediately so an OFFLINE launch
             // shows the real clocked-in / present state instead of the empty
@@ -160,15 +166,20 @@ class AttendanceFlowViewModel(
             }
             _uiState.update { it.copy(isLoading = true) }
             try {
+                val sessionsRead = async {
+                    try {
+                        AttendanceReads.daySessions(api, token).takeIf { it.success }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        null
+                    }
+                }
                 val todayResp = AttendanceReads.today(api, token)
                 check(todayResp.success) { "Attendance read was not confirmed" }
-                val dayResp = try {
-                    AttendanceReads.daySessions(api, token).takeIf { it.success }
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
-                    null
-                }
+                val dayResp = sessionsRead.await()
+                currentCoroutineContext().ensureActive()
+                if (!canPublish()) return@launch
 
                 val attendance = todayResp.attendance
                 val totalMinutes = attendance?.totalMinutes ?: 0
@@ -199,9 +210,6 @@ class AttendanceFlowViewModel(
 
                 val aggregateMinutes = dayResp?.cumulativeMinutes ?: totalMinutes
 
-                // Pay period = current calendar month sum
-                val (periodLabel, periodMinutes) = loadCurrentMonthSummary(token)
-
                 val fresh = AttendanceFlowState(
                     isLoading = false,
                     isSubmitting = submission.isActive,
@@ -216,9 +224,10 @@ class AttendanceFlowViewModel(
                     firstPunchInIso = firstPunchIn,
                     lastPunchOutIso = lastPunchOut,
                     closedTodayMinutes = totalMinutes,
-                    payPeriodLabel = periodLabel,
-                    payPeriodMinutes = periodMinutes,
-                    payPeriodHours = formatMinutesForToday(periodMinutes),
+                    // Optional monthly data must never hold today's clock.
+                    payPeriodLabel = _uiState.value.payPeriodLabel,
+                    payPeriodMinutes = _uiState.value.payPeriodMinutes,
+                    payPeriodHours = _uiState.value.payPeriodHours,
                     startedAtGate =
                         com.manjugroups.m_connect.attendance.MobileDayStart.startedElsewhere(sessions),
                     hasOpenPunchNow = hasOpenSession,
@@ -243,9 +252,24 @@ class AttendanceFlowViewModel(
                         loadTodayAttendance(token, context)
                     }
                 }
+                val (periodLabel, periodMinutes) = loadCurrentMonthSummary(token) ?: return@launch
+                currentCoroutineContext().ensureActive()
+                if (canPublish()) {
+                    _uiState.update { it.copy(
+                        payPeriodLabel = periodLabel,
+                        payPeriodMinutes = periodMinutes,
+                        payPeriodHours = formatMinutesForToday(periodMinutes),
+                    ) }
+                    appCtx?.let { writeCachedTodayState(it, fresh.copy(
+                        payPeriodLabel = periodLabel,
+                        payPeriodMinutes = periodMinutes,
+                        payPeriodHours = formatMinutesForToday(periodMinutes),
+                    )) }
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
+                if (!canPublish()) return@launch
                 // Offline / fetch failed: do NOT collapse to the empty default
                 // (which reads as not-clocked-in → "absent"). Keep the cached
                 // last-known status and overlay any queued offline punch.
@@ -327,9 +351,9 @@ class AttendanceFlowViewModel(
 
     /**
      * Fetches the current calendar month's daily attendance and returns
-     * (humanLabel, summedMinutes). Falls back to today-only on any failure.
+     * (humanLabel, summedMinutes). Unknown must not become a confirmed zero.
      */
-    private suspend fun loadCurrentMonthSummary(token: String): Pair<String, Int> {
+    private suspend fun loadCurrentMonthSummary(token: String): Pair<String, Int>? {
         val tz = TimeZone.getTimeZone("Asia/Kolkata")
         val cal = java.util.Calendar.getInstance(tz)
         cal.set(java.util.Calendar.DAY_OF_MONTH, 1)
@@ -349,12 +373,14 @@ class AttendanceFlowViewModel(
         val label = "Paid Period ${labelFmt.format(firstDate)} - ${labelFmt.format(lastDate)}"
 
         val summed = try {
-            val resp = api.getMyAttendance(token, fromDate = from, toDate = to)
-            if (resp.success) resp.records.sumOf { it.totalMinutes ?: 0 } else _uiState.value.payPeriodMinutes
+            val resp = monthReads.read(viewModelScope, Triple(token, from, to)) {
+                api.getMyAttendance(token, fromDate = from, toDate = to)
+            }
+            if (resp.success) resp.records.sumOf { it.totalMinutes ?: 0 } else return null
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
-            _uiState.value.payPeriodMinutes
+            return null
         }
         return label to summed
     }
