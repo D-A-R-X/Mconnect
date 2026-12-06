@@ -17,6 +17,30 @@ fun ensureTrailingSlash(url: String): String {
 }
 fun gradleProp(name: String): String = (project.findProperty(name) as String?) ?: ""
 
+// Hosts for the side-by-side "devServer" app (assembleDevServer). They are kept
+// OUT of this file on purpose: the pre-push guard refuses any dev host in the
+// committed app config, so a normal/release build can never ship pointing at dev.
+// Put them in the gitignored local.properties of the machine that builds it:
+//   mconnect.dev.baseUrl=...      (Convex HTTP, with trailing slash)
+//   mconnect.dev.appUrl=...       (web app, with trailing slash)
+//   mconnect.dev.storageUrl=...   (storage host, with trailing slash)
+//   mconnect.dev.telecallerUrl=...(telecaller-core, no trailing slash)
+// or the env vars MCONNECT_DEV_BASE_URL / _APP_URL / _STORAGE_URL / _TELECALLER_URL.
+// Only the devServer build reads these; debug/release/lensTest are unaffected.
+val localProperties: Properties = Properties().apply {
+    rootProject.file("local.properties").takeIf { it.isFile }?.inputStream()?.use { load(it) }
+}
+fun devServerHost(property: String, env: String): String =
+    System.getenv(env)?.trim()?.takeIf { it.isNotEmpty() }
+        ?: localProperties.getProperty(property)?.trim().orEmpty()
+val devServerHosts: Map<String, String> = linkedMapOf(
+    "BASE_URL" to devServerHost("mconnect.dev.baseUrl", "MCONNECT_DEV_BASE_URL"),
+    "APP_URL" to devServerHost("mconnect.dev.appUrl", "MCONNECT_DEV_APP_URL"),
+    "STORAGE_BASE_URL" to devServerHost("mconnect.dev.storageUrl", "MCONNECT_DEV_STORAGE_URL"),
+    "TELECALLER_CORE_URL" to devServerHost("mconnect.dev.telecallerUrl", "MCONNECT_DEV_TELECALLER_URL"),
+)
+val missingDevServerHosts: List<String> = devServerHosts.filterValues { it.isBlank() }.keys.toList()
+
 // Firebase client config resolution.
 //
 // The app initialises Firebase programmatically from BuildConfig (see
@@ -135,16 +159,16 @@ android {
         // Side-by-side "devServer" app (assembleDevServer): the debug app
         // pointed at the DEV servers, so new features can be tried on a phone
         // without touching prod data. Own package (.dev), installs next to the
-        // prod app. Prod/debug/release builds are unchanged.
+        // prod app. Prod/debug/release builds are unchanged. The dev hosts come
+        // from local.properties / env (see devServerHosts above), never this file.
         create("devServer") {
             initWith(getByName("debug"))
             applicationIdSuffix = ".dev"
             versionNameSuffix = "-dev"
             matchingFallbacks += listOf("debug")
-            buildConfigField("String", "BASE_URL", "\"https://dev-cvx-http-mg.theairix.com/\"")
-            buildConfigField("String", "APP_URL", "\"https://dev-mg.theairix.com/\"")
-            buildConfigField("String", "STORAGE_BASE_URL", "\"https://dev-mg.theairix.com/\"")
-            buildConfigField("String", "TELECALLER_CORE_URL", "\"https://dev-telecaller.theairix.com\"")
+            devServerHosts.forEach { (field, url) ->
+                buildConfigField("String", field, "\"$url\"")
+            }
         }
         create("lensTest") {
             initWith(getByName("debug"))
@@ -186,6 +210,18 @@ tasks.configureEach {
             check(releaseMapsApiKey.isNotEmpty() && releaseMapsApiKey != "DEFAULT_API_KEY") {
                 "Missing Google Maps key: add MAPS_API_KEY=<Android-restricted key> to " +
                     "secrets.properties in the project root, or every map in this build is blank."
+            }
+        }
+    }
+    // The devServer app needs its dev hosts from local.properties / env. Fail
+    // clearly here instead of building an app with blank server URLs. This runs
+    // only when the devServer variant is actually built.
+    if (name == "preDevServerBuild") {
+        doFirst {
+            check(missingDevServerHosts.isEmpty()) {
+                "devServer build needs its dev hosts (${missingDevServerHosts.joinToString()}): add " +
+                    "mconnect.dev.baseUrl / appUrl / storageUrl / telecallerUrl to local.properties " +
+                    "(gitignored) or set the MCONNECT_DEV_* env vars. See devServerHosts in app/build.gradle.kts."
             }
         }
     }
