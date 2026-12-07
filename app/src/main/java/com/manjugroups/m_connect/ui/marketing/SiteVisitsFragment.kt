@@ -13,7 +13,9 @@ import android.widget.TextView
 import androidx.core.content.ContextCompat
 import androidx.core.content.res.ResourcesCompat
 import androidx.fragment.app.Fragment
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import com.manjugroups.m_connect.ui.common.preferredCpClientName
 import com.manjugroups.m_connect.ui.common.preferredCpClientPhone
 import com.manjugroups.m_connect.R
@@ -21,7 +23,9 @@ import com.manjugroups.m_connect.auth.SessionManager
 import com.manjugroups.m_connect.network.ApiService
 import com.manjugroups.m_connect.network.GeoTrackApi
 import com.manjugroups.m_connect.network.TodayVisit
+import com.manjugroups.m_connect.ui.common.SkeletonLoader
 import com.manjugroups.m_connect.ui.common.SkeletonUtils
+import com.manjugroups.m_connect.ui.common.VisitRefreshSignal
 import com.manjugroups.m_connect.ui.common.AdvancedListFilterSheet
 import com.manjugroups.m_connect.ui.common.dismissRefresh
 import com.manjugroups.m_connect.ui.common.setupPullToRefresh
@@ -65,6 +69,9 @@ class SiteVisitsFragment : Fragment() {
     // Gates the skeleton to the first load so refreshes / re-opens don't
     // flash already-rendered rows back to placeholders.
     private var hasLoadedOnce = false
+    // Visits whose outcome was just saved on the SV page. Their row shows a
+    // skeleton until the reloaded list lands, instead of the old status.
+    private val refreshingVisitIds = mutableSetOf<String>()
     // What the list shows: status pills (and the filter sheet) set it and
     // matchesFilter applies it to the loaded rows on the phone.
     private var currentFilter: Filter = Filter.ALL
@@ -131,6 +138,19 @@ class SiteVisitsFragment : Fragment() {
             CreateSiteVisitBottomSheet.RESULT_CREATED,
             viewLifecycleOwner,
         ) { _, _ -> loadVisits() }
+        // An outcome saved on the SV page closes it straight back onto this
+        // list, which used to keep the old status until a manual refresh.
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                VisitRefreshSignal.outcomeSaved.collect { visitId ->
+                    // The first load is still running and brings fresh rows.
+                    if (!hasLoadedOnce) return@collect
+                    refreshingVisitIds += visitId
+                    renderList()
+                    loadVisits()
+                }
+            }
+        }
 
         setupSearch(view)
         setupScopeFilter(view)
@@ -173,6 +193,7 @@ class SiteVisitsFragment : Fragment() {
     override fun onDestroyView() {
         searchReloadJob?.cancel()
         searchReloadJob = null
+        refreshingVisitIds.clear()
         SkeletonUtils.stopAll()
         pendingEntryAnimation = true
         rootView = null
@@ -631,6 +652,7 @@ class SiteVisitsFragment : Fragment() {
                 SkeletonUtils.stopSkeletonPulse(skeletonContainer)
                 hasLoadedOnce = true
                 if (!resp.success) {
+                    if (restoreRowsAfterFailedRefresh()) return@launch
                     showLoadError(resp.error ?: "Failed to load site visits")
                     return@launch
                 }
@@ -658,6 +680,7 @@ class SiteVisitsFragment : Fragment() {
                 svHasMore = SiteVisitListRules.hasUsableNextPage(
                     resp.hasMore, null, svNextCursor, svTotal,
                 )
+                refreshingVisitIds.clear()
                 renderList()
                 // The endpoint also carries legacy CP field visits. If those
                 // dominate page one, progressively fill the first visible SV
@@ -669,6 +692,7 @@ class SiteVisitsFragment : Fragment() {
                 if (generation != svLoadGeneration) return@launch
                 SkeletonUtils.stopSkeletonPulse(skeletonContainer)
                 hasLoadedOnce = true
+                if (restoreRowsAfterFailedRefresh()) return@launch
                 showLoadError("Network error: ${e.message ?: "unknown"}")
             } finally {
                 // Same id correction as the setup site — fragment_cp_visits's
@@ -819,7 +843,25 @@ class SiteVisitsFragment : Fragment() {
 
         empty.visibility = View.GONE
         list.visibility = View.VISIBLE
-        visible.take(svPager.limit).forEach { list.addView(createRow(it, list)) }
+        visible.take(svPager.limit).forEach { visit ->
+            list.addView(
+                if (visit.id in refreshingVisitIds) SkeletonLoader.pulsingListCard(requireContext())
+                else createRow(visit, list),
+            )
+        }
+    }
+
+    /**
+     * A reload started by a saved outcome failed. Put the rows back as they
+     * were, instead of replacing the list with the error screen: nothing on
+     * the list was reloaded before this change, so a failure must not cost
+     * the staff their list. Returns false for any other reload.
+     */
+    private fun restoreRowsAfterFailedRefresh(): Boolean {
+        if (refreshingVisitIds.isEmpty()) return false
+        refreshingVisitIds.clear()
+        renderList()
+        return true
     }
 
     private fun showLoadError(message: String) {
