@@ -1202,6 +1202,9 @@ class SiteVisitOverviewFragment : BottomSheetDialogFragment() {
                 else "$label ✓ Outcome saved.",
                 if (notBooking) Toast.LENGTH_LONG else Toast.LENGTH_SHORT,
             ).show()
+            // This page closes now: Home / the Site Visits list underneath show
+            // a skeleton on this visit and reload it, instead of the old status.
+            com.manjugroups.m_connect.ui.common.VisitRefreshSignal.outcomeSaved(visitId)
             dismissAllowingStateLoss()
         }
     }

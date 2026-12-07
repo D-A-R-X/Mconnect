@@ -28,7 +28,9 @@ import com.manjugroups.m_connect.network.TodayVisit
 import com.manjugroups.m_connect.ui.notifications.NotificationsFragment
 import com.manjugroups.m_connect.ui.common.ProfilePhotos
 import com.manjugroups.m_connect.ui.common.LocalCache
+import com.manjugroups.m_connect.ui.common.SkeletonLoader
 import com.manjugroups.m_connect.ui.common.SkeletonUtils
+import com.manjugroups.m_connect.ui.common.VisitRefreshSignal
 import com.manjugroups.m_connect.ui.common.applySmoothTransitions
 import com.manjugroups.m_connect.ui.common.pushDetail
 import com.manjugroups.m_connect.ui.common.applyShrinkableBlueHeaderBackground
@@ -89,6 +91,9 @@ class HomeFragment : Fragment() {
     // after the grace period, so fast/cached loads never flash it.
     private var pendingVisitSkeleton: Runnable? = null
     private val visitSkeletonDelayMs = 200L
+    // Visits whose SV outcome was just saved. Their card shows a skeleton until
+    // the reloaded list lands, instead of the old status.
+    private val refreshingVisitIds = mutableSetOf<String>()
 
     private var tooltipAnimator: android.animation.Animator? = null
     private var handleAnimator: android.animation.Animator? = null
@@ -137,6 +142,7 @@ class HomeFragment : Fragment() {
         collectState()
         collectEvents()
         observeIamUpdates()
+        observeSavedOutcomes()
         // onResume owns the initial reads too; launching here duplicated the startup batch.
         startBannerAnimation()
 
@@ -1008,7 +1014,8 @@ class HomeFragment : Fragment() {
         // Only re-inflate when the visible window actually changed. The
         // childCount check forces a rebuild after view recreation (fresh empty
         // container) and after the window grows on scroll (same list, more rows).
-        val signature = "$baseSignature#$shown"
+        val refreshing = visits.take(shown).map { it.id }.filter { it in refreshingVisitIds }
+        val signature = "$baseSignature#$shown#${refreshing.joinToString(",")}"
         if (signature == lastVisitRenderSignature &&
             binding.visitListContent.childCount == shown
         ) {
@@ -1019,8 +1026,48 @@ class HomeFragment : Fragment() {
         binding.visitListContent.removeAllViews()
 
         visits.take(shown).forEachIndexed { index, visit ->
-            val itemView = createVisitItem(visit, index, displayCount, state.hasOpenSessionNow)
+            val itemView = if (visit.id in refreshingVisitIds) {
+                SkeletonLoader.pulsingListCard(requireContext())
+            } else {
+                createVisitItem(visit, index, displayCount, state.hasOpenSessionNow)
+            }
             binding.visitListContent.addView(itemView)
+        }
+    }
+
+    /**
+     * An SV outcome was saved on the trip screen or the SV page. Going back
+     * only re-shows Home's kept view, so without this the card kept its old
+     * status until something else reloaded Home. Show a skeleton on that card
+     * and reload today's visits; the card returns once the new list lands.
+     */
+    private fun observeSavedOutcomes() {
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                VisitRefreshSignal.outcomeSaved.collect(::reloadVisitAfterOutcome)
+            }
+        }
+    }
+
+    private fun reloadVisitAfterOutcome(visitId: String) {
+        if (_binding == null) return
+        refreshingVisitIds += visitId
+        if (homeVisitsResolved) {
+            (viewModel.uiState.value as? HomeUiState.Loaded)?.let(::renderVisitCard)
+        }
+        val reload = viewModel.reloadTodayVisitsAsync(
+            session.bearerToken,
+            requireContext().applicationContext,
+        )
+        viewLifecycleOwner.lifecycleScope.launch {
+            try {
+                reload.await()
+            } finally {
+                refreshingVisitIds -= visitId
+                if (_binding != null && homeVisitsResolved) {
+                    (viewModel.uiState.value as? HomeUiState.Loaded)?.let(::renderVisitCard)
+                }
+            }
         }
     }
 
@@ -3690,6 +3737,8 @@ class HomeFragment : Fragment() {
     override fun onDestroyView() {
         stopDecorativeAnimations()
         cancelPendingVisitSkeleton()
+        // A new view loads fresh visits anyway; no card is left waiting.
+        refreshingVisitIds.clear()
         SkeletonUtils.stopAll()
         // Pooled dispatch cards hold views bound to this destroyed view tree.
         fleetCardPool.clear()

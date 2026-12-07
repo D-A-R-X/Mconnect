@@ -79,5 +79,28 @@ object SkeletonLoader {
         return cardView
     }
 
+    /**
+     * One [listCard] that pulses while it is on screen, to stand in for a
+     * single card that is reloading. It owns its pulse (not SkeletonUtils'
+     * shared registry, whose stopAll() from another screen would hide it) and
+     * stops it when removed, so a list that rebuilds its rows never leaves it
+     * running.
+     */
+    fun pulsingListCard(ctx: Context): View =
+        listCard(ctx).apply {
+            var animator: ObjectAnimator? = null
+            addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(v: View) {
+                    if (animator == null) animator = pulse(v)
+                }
+
+                override fun onViewDetachedFromWindow(v: View) {
+                    animator?.cancel()
+                    animator = null
+                    v.alpha = 1f
+                }
+            })
+        }
+
     private fun dp(ctx: Context, v: Int): Int = (v * ctx.resources.displayMetrics.density).toInt()
 }

@@ -57,6 +57,7 @@ import com.manjugroups.m_connect.audio.MeetingAudioUploadWorker
 import com.manjugroups.m_connect.auth.SessionManager
 import com.manjugroups.m_connect.geotrack.AttendanceTrackingGate
 import com.manjugroups.m_connect.geotrack.GeoTrackBootstrapSync
+import com.manjugroups.m_connect.ui.common.VisitRefreshSignal
 import com.manjugroups.m_connect.geotrack.GeoTrackConsentActivity
 import com.manjugroups.m_connect.geotrack.service.GeoTrackService
 import com.manjugroups.m_connect.network.ApiService
@@ -265,6 +266,13 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
     /** "● Recording 00:00:05" above Complete Trip while the CP meeting records. */
     private var btnCompleteCpDetails: Button? = null
     private var loadingOverlay: FrameLayout? = null
+    /** Full-screen "Saving outcome…" shown while an SV outcome's visit completes. */
+    private var svSavingOverlay: View? = null
+    // Set when an SV outcome was just saved on this trip, so the completion
+    // that follows shows "Saving outcome…", runs the tracking sync in the
+    // background and tells Home / the Site Visits list to reload the card.
+    // Cleared only once that completion succeeds, so a retry behaves the same.
+    private var completingSvOutcome = false
 
     // Trip Progress card (Figma 5-stage stepper)
     private var tvTripStateLabel: TextView? = null
@@ -422,6 +430,7 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
         swipeArrived = view.findViewById(R.id.swipeArrived)
         btnCompleteCpDetails = view.findViewById(R.id.btnCompleteCpDetails)
         loadingOverlay = view.findViewById(R.id.tripLoadingOverlay)
+        svSavingOverlay = view.findViewById(R.id.svSavingOverlay)
         mapView = view.findViewById(R.id.mapViewTrip)
         mapCard = view.findViewById(R.id.mapCard)
         mapFullScreenContainer = view.findViewById(R.id.mapFullScreenContainer)
@@ -603,6 +612,7 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
             cpOutcome = outcome ?: cpOutcome
             // MMS-278: an SV outcome saved here also ends this phone's session recording.
             if (isPureSiteVisit && !outcome.isNullOrBlank()) {
+                completingSvOutcome = true
                 arguments?.getString(ARG_VISIT_ID)?.takeIf { it.isNotBlank() }?.let { svId ->
                     val app = requireContext().applicationContext
                     com.manjugroups.m_connect.audio.MeetingAudioRecorder
@@ -4944,6 +4954,8 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
         clearVisitLocallyStarted()
         val storageId = pendingArrivalStorageId
         swipeArrived?.lockAsBusy("Completing visit…")
+        val svOutcomeCompletion = isPureSiteVisit && completingSvOutcome
+        if (svOutcomeCompletion) svSavingOverlay?.visibility = View.VISIBLE
         viewLifecycleOwner.lifecycleScope.launch {
             try {
                 val loc = if (verifiedArrivalLat != null && verifiedArrivalLng != null) {
@@ -5008,12 +5020,22 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
                     isCpBackedVisit && cpStatus == null -> "Saved"
                     else -> "Complete"
                 })
-                // Completion is already committed. A dashboard refresh failure
-                // must not tell staff the visit failed and tempt a duplicate.
-                runCatching {
-                    GeoTrackBootstrapSync.sync(requireContext(), api = geoApi)
-                }.onFailure {
-                    android.util.Log.w("TripNav", "Post-completion refresh failed", it)
+                if (svOutcomeCompletion) {
+                    completingSvOutcome = false
+                    // The outcome and the visit are saved. The tracking sync
+                    // only refreshes tracking state, so it finishes after this
+                    // screen closes instead of holding the staff here, and
+                    // Home / the Site Visits list reload this visit's card.
+                    GeoTrackBootstrapSync.syncInBackground(requireContext(), api = geoApi)
+                    VisitRefreshSignal.outcomeSaved(id)
+                } else {
+                    // Completion is already committed. A dashboard refresh failure
+                    // must not tell staff the visit failed and tempt a duplicate.
+                    runCatching {
+                        GeoTrackBootstrapSync.sync(requireContext(), api = geoApi)
+                    }.onFailure {
+                        android.util.Log.w("TripNav", "Post-completion refresh failed", it)
+                    }
                 }
                 val revisit = pendingCpRevisit
                 // MMS-279: a CP outcome ends on an "Outcome Completed" sheet
@@ -5073,6 +5095,7 @@ class TripNavigationFragment : Fragment(), OnMapReadyCallback {
             } catch (e: Exception) {
                 // Leaving the screen is not a failure: never show it as one.
                 if (e is kotlinx.coroutines.CancellationException) throw e
+                svSavingOverlay?.visibility = View.GONE
                 arrivalInProgress = false
                 if (hasPersistedCpOutcome) {
                     arrivalConfirmedForProgress = true

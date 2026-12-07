@@ -13,8 +13,29 @@ import com.manjugroups.m_connect.network.DirectTrackingStartRequest
 import com.manjugroups.m_connect.network.DirectTrackingStopRequest
 import com.manjugroups.m_connect.network.GeoTrackApi
 import com.manjugroups.m_connect.notifications.PushTokenManager
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 object GeoTrackBootstrapSync {
+
+    // Outlives any screen, so a sync started as a screen closes still finishes.
+    private val backgroundScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    /**
+     * Runs [sync] without making the caller wait for it. For a screen that has
+     * already saved its work and should not hold the user while tracking state
+     * is refreshed. A failure is logged and ignored, as the awaited call does.
+     */
+    fun syncInBackground(context: Context, api: GeoTrackApi = GeoTrackApi.create()) {
+        val appContext = context.applicationContext
+        backgroundScope.launch {
+            runCatching { sync(appContext, api = api) }.onFailure {
+                android.util.Log.w("GeoTrackBootstrapSync", "Background sync failed", it)
+            }
+        }
+    }
     suspend fun sync(
         context: Context,
         allowPromptConsent: Boolean = false,

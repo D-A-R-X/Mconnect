@@ -30,6 +30,7 @@ import com.manjugroups.m_connect.ui.marketing.participantFor
 import com.manjugroups.m_connect.ui.marketing.resolveCpActivityDate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.async
@@ -962,6 +963,14 @@ class HomeViewModel : ViewModel() {
     fun loadTodayVisits(bearerToken: String, context: Context? = null) {
         viewModelScope.launch { loadTodayVisitsInternal(bearerToken, context) }
     }
+
+    /**
+     * Same reload as [loadTodayVisits], but the caller can wait for it: the
+     * returned job completes once the new list is in [uiState]. It runs in
+     * the view model, so leaving the screen does not cancel the reload.
+     */
+    fun reloadTodayVisitsAsync(bearerToken: String, context: Context? = null): Deferred<Unit> =
+        viewModelScope.async { loadTodayVisitsInternal(bearerToken, context) }
 
     fun startVisit(context: Context, bearerToken: String, visitId: String, lat: Double?, lng: Double?) {
         viewModelScope.launch {
