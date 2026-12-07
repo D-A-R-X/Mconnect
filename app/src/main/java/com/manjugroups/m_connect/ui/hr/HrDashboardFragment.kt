@@ -1310,23 +1310,15 @@ class HrDashboardFragment : Fragment() {
         return null
     }
 
-    @android.annotation.SuppressLint("MissingPermission")
     private suspend fun fetchLocationOrNull(): Location? {
-        return try {
-            val client = LocationServices.getFusedLocationProviderClient(requireContext())
-            // TIME-BOX the fresh fix. A high-accuracy fix can hang indefinitely
-            // offline / indoors — exactly when staff still need to clock in — so
-            // never block the punch on it. Fall back to the last known location,
-            // then null (a null location is allowed downstream; the punch still
-            // records + queues offline).
-            val fresh = kotlinx.coroutines.withTimeoutOrNull(6000L) {
-                val token = CancellationTokenSource().token
-                client.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, token).await()
-            }
-            fresh ?: runCatching { client.lastLocation.await() }.getOrNull()
-        } catch (_: Exception) {
-            null
-        }
+        if (!isAdded) return null
+        // A fix from the last 30 s is used at once. Otherwise wait for a
+        // fresh fix, still TIME-BOXED at 6 s: a high-accuracy fix can hang
+        // offline / indoors, exactly when staff still need to clock in. Then
+        // null (allowed downstream; the punch still records + queues
+        // offline). It used to fall back to the last known location of any
+        // age, which could send last night's location as the punch place.
+        return PunchLocationReader.read(requireContext().applicationContext, listOf(6_000L))
     }
 
     /**
@@ -1334,21 +1326,10 @@ class HrDashboardFragment : Fragment() {
      * The fragment may already be gone by the time this runs, so it takes a
      * captured Context instead of requireContext(), and it is time-boxed so
      * a slow GPS fix can never stall the (now already-cleared) flow — it
-     * just falls back to the last known location or null.
+     * just falls back to a fix from the last 30 s, or null.
      */
-    @android.annotation.SuppressLint("MissingPermission")
-    private suspend fun fetchLocationForContextOrNull(ctx: android.content.Context): Location? {
-        return try {
-            kotlinx.coroutines.withTimeoutOrNull(4000L) {
-                val client = LocationServices.getFusedLocationProviderClient(ctx)
-                val token = CancellationTokenSource().token
-                client.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, token).await()
-                    ?: client.lastLocation.await()
-            }
-        } catch (_: Exception) {
-            null
-        }
-    }
+    private suspend fun fetchLocationForContextOrNull(ctx: android.content.Context): Location? =
+        PunchLocationReader.read(ctx, listOf(4_000L))
 
     /**
      * Entry point for the "Complete On Duty" tap. Public Transport trips
@@ -1476,7 +1457,14 @@ class HrDashboardFragment : Fragment() {
                 val client = LocationServices.getFusedLocationProviderClient(requireContext())
                 kotlinx.coroutines.withTimeoutOrNull(FENCE_FIX_TIMEOUT_MS) {
                     client.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, cts.token).await()
-                } ?: run { cts.cancel(); client.lastLocation.await() }
+                } ?: run {
+                    cts.cancel()
+                    // Only a recent fallback fix: an old one would judge the
+                    // home fence by where the phone was hours ago.
+                    client.lastLocation.await()?.takeIf {
+                        PunchFixFreshness.isUsable(it.latitude, it.longitude, it.time, System.currentTimeMillis())
+                    }
+                }
             } catch (_: Exception) {
                 cts.cancel()
                 null
