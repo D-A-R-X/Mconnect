@@ -87,6 +87,22 @@ object IssueReporter {
     }
 
     fun currentScreen(): String = screen
+
+    internal fun attendanceTiming(
+        flow: com.manjugroups.m_connect.attendance.AttendanceTiming.Flow,
+        outcome: com.manjugroups.m_connect.attendance.AttendanceTiming.Outcome,
+        duration: Long,
+        stages: Map<com.manjugroups.m_connect.attendance.AttendanceTiming.Stage, Long>,
+    ) {
+        if (!::app.isInitialized) return
+        val healthy = outcome == com.manjugroups.m_connect.attendance.AttendanceTiming.Outcome.SUCCESS && duration < 3_000
+        val properties = JSONObject().put("flow", flow.wireValue).put("outcome", outcome.wireValue)
+            .put("duration_ms", duration.coerceIn(0, 300_000)).put("sample_rate", if (healthy) 0.05 else 1.0)
+        val timings = JSONObject()
+        stages.forEach { (stage, ms) -> timings.put(stage.wireValue, ms.coerceIn(0, 300_000)) }
+        properties.put("stages_ms", timings)
+        submit { add(event("mobile_attendance_timing", properties, "attendance ${flow.wireValue} ${outcome.wireValue}"), true, healthy) }
+    }
     // These call sites can contain user or server text; never retain that text.
     @Suppress("UNUSED_PARAMETER") fun crumb(text: String) = Unit
 

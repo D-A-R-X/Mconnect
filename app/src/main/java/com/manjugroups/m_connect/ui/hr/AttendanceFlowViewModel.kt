@@ -1,6 +1,8 @@
 package com.manjugroups.m_connect.ui.hr
 
 import com.manjugroups.m_connect.network.AttendanceReads
+import com.manjugroups.m_connect.attendance.AttendanceTiming
+import com.manjugroups.m_connect.network.IssueReporter
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -455,10 +457,18 @@ class AttendanceFlowViewModel(
             path = selfieFile.absolutePath,
             token = token,
             upload = viewModelScope.async {
-                val compressed = withContext(Dispatchers.IO) {
-                    runCatching { compressSelfie(selfieFile) }.getOrDefault(selfieFile)
-                }
-                uploadSelfie(token, compressed)
+                val timing = AttendanceTiming()
+                var outcome = AttendanceTiming.Outcome.FAILED
+                try {
+                    val compressed = timing.stage(AttendanceTiming.Stage.PHOTO_PREPARATION) {
+                        withContext(Dispatchers.IO) {
+                            runCatching { compressSelfie(selfieFile) }.getOrDefault(selfieFile)
+                        }
+                    }
+                    timing.stage(AttendanceTiming.Stage.PHOTO_UPLOAD) { uploadSelfie(token, compressed) }.also {
+                        if (!it.storageId.isNullOrBlank()) outcome = AttendanceTiming.Outcome.SUCCESS
+                    }
+                } finally { timing.finish(AttendanceTiming.Flow.SELFIE, outcome, IssueReporter::attendanceTiming) }
             },
         )
     }
@@ -537,16 +547,22 @@ class AttendanceFlowViewModel(
         }
 
         viewModelScope.launch {
+            val timing = AttendanceTiming()
+            var timingOutcome = AttendanceTiming.Outcome.FAILED
             try {
                 _events.emit(AttendanceFlowEvent.Loading(mode))
                 // Usually already uploaded while the confirm screen was open;
                 // otherwise (not prepared, failed, offline) upload it now.
-                val upload = preparedUpload(token, selfieFile) ?: run {
-                    val compressed = withContext(Dispatchers.IO) {
-                        runCatching { compressSelfie(selfieFile) }.getOrDefault(selfieFile)
+                val upload = timing.stage(AttendanceTiming.Stage.UPLOAD_WAIT) {
+                    preparedUpload(token, selfieFile) ?: run {
+                        val compressed = timing.stage(AttendanceTiming.Stage.PHOTO_PREPARATION) {
+                            withContext(Dispatchers.IO) {
+                                runCatching { compressSelfie(selfieFile) }.getOrDefault(selfieFile)
+                            }
+                        }
+                        currentCoroutineContext().ensureActive()
+                        timing.stage(AttendanceTiming.Stage.PHOTO_UPLOAD) { uploadSelfie(token, compressed) }
                     }
-                    currentCoroutineContext().ensureActive()
-                    uploadSelfie(token, compressed)
                 }
                 currentCoroutineContext().ensureActive()
                 val storageId = upload.storageId
@@ -558,6 +574,7 @@ class AttendanceFlowViewModel(
                     if (AttendanceFailure.uploadFailure(upload) == AttendanceFailure.Offline && context != null &&
                         queueOfflinePunch(mode, punchIso, latitude, longitude, selfieFile, address, context)
                     ) {
+                        timingOutcome = AttendanceTiming.Outcome.OFFLINE
                         return@launch
                     }
                     rollbackOptimistic(previousState)
@@ -583,10 +600,9 @@ class AttendanceFlowViewModel(
                     clientPunchTime = punchIso,
                 )
 
-                val response = if (mode == PunchMode.PUNCH_IN) {
-                    api.punchIn(token, request)
-                } else {
-                    api.punchOut(token, request)
+                val response = timing.stage(AttendanceTiming.Stage.PUNCH_API) {
+                    if (mode == PunchMode.PUNCH_IN) api.punchIn(token, request)
+                    else api.punchOut(token, request)
                 }
 
                 if (!response.success) {
@@ -601,64 +617,71 @@ class AttendanceFlowViewModel(
                 // Confirmed by the server: show it now. The GeoTrack start-up
                 // below used to run BEFORE this, so the staff waited on its
                 // network calls after the punch had already succeeded.
-                confirmedPunch = mode to System.currentTimeMillis()
-                catchUpRefreshes = 0
-                _uiState.update { it.copy(isSubmitting = false) }
-                _events.emit(
-                    AttendanceFlowEvent.Success(
-                        mode,
-                        if (mode == PunchMode.PUNCH_IN) "Punched in successfully." else "Punched out successfully.",
-                    ),
-                )
-
-                // Outlives the screen (and this ViewModel): tracking must
-                // start or stop even when the staff leaves right away.
-                context?.let { ctx ->
-                    val appCtx = ctx.applicationContext
-                    kotlinx.coroutines.CoroutineScope(Dispatchers.IO + kotlinx.coroutines.SupervisorJob()).launch {
-                    GeoTrackBootstrapSync.onPunchRecorded(
-                        context = appCtx,
-                        punchedIn = mode == PunchMode.PUNCH_IN,
-                        contextId = response.attendanceId,
-                        occurredAt = parseMillis(punchIso) ?: System.currentTimeMillis(),
-                        lat = latitude,
-                        lng = longitude,
-                        api = geoApi,
+                timingOutcome = AttendanceTiming.Outcome.SUCCESS
+                timing.stage(AttendanceTiming.Stage.CONFIRMATION) {
+                    confirmedPunch = mode to System.currentTimeMillis()
+                    catchUpRefreshes = 0
+                    _uiState.update { it.copy(isSubmitting = false) }
+                    _events.emit(
+                        AttendanceFlowEvent.Success(
+                            mode,
+                            if (mode == PunchMode.PUNCH_IN) "Punched in successfully." else "Punched out successfully.",
+                        ),
                     )
-                    if (mode == PunchMode.PUNCH_OUT) {
-                        // Clocking out also ends any active On-Duty trip — a
-                        // forgotten on-duty must not keep accumulating travel
-                        // routes past the shift. Clear it locally (immediate UI)
-                        // and close it server-side. The backend also closes it on
-                        // ANY punch (incl. biometric) as the authoritative bound.
-                        val sm = SessionManager(appCtx)
-                        if (sm.isOnDuty) {
-                            val tripId = sm.onDutyTripId
-                            sm.clearOnDutyDetails()
-                            com.manjugroups.m_connect.geotrack.service.TrackingNotification.refresh(appCtx)
-                            runCatching {
-                                api.completeOnDutyTrip(
-                                    token,
-                                    com.manjugroups.m_connect.network.CompleteOnDutyTripRequest(
-                                        tripId = tripId,
-                                        lat = null,
-                                        lng = null,
-                                        address = null,
-                                        proofPhotoIds = null,
-                                        proofNote = null,
-                                    ),
-                                )
+                }
+                timing.stage(AttendanceTiming.Stage.TRACKING_REFRESH) {
+
+                    // Outlives the screen (and this ViewModel): tracking must
+                    // start or stop even when the staff leaves right away.
+                    context?.let { ctx ->
+                        val appCtx = ctx.applicationContext
+                        kotlinx.coroutines.CoroutineScope(Dispatchers.IO + kotlinx.coroutines.SupervisorJob()).launch {
+                        GeoTrackBootstrapSync.onPunchRecorded(
+                            context = appCtx,
+                            punchedIn = mode == PunchMode.PUNCH_IN,
+                            contextId = response.attendanceId,
+                            occurredAt = parseMillis(punchIso) ?: System.currentTimeMillis(),
+                            lat = latitude,
+                            lng = longitude,
+                            api = geoApi,
+                        )
+                        if (mode == PunchMode.PUNCH_OUT) {
+                            // Clocking out also ends any active On-Duty trip — a
+                            // forgotten on-duty must not keep accumulating travel
+                            // routes past the shift. Clear it locally (immediate UI)
+                            // and close it server-side. The backend also closes it on
+                            // ANY punch (incl. biometric) as the authoritative bound.
+                            val sm = SessionManager(appCtx)
+                            if (sm.isOnDuty) {
+                                val tripId = sm.onDutyTripId
+                                sm.clearOnDutyDetails()
+                                com.manjugroups.m_connect.geotrack.service.TrackingNotification.refresh(appCtx)
+                                runCatching {
+                                    api.completeOnDutyTrip(
+                                        token,
+                                        com.manjugroups.m_connect.network.CompleteOnDutyTripRequest(
+                                            tripId = tripId,
+                                            lat = null,
+                                            lng = null,
+                                            address = null,
+                                            proofPhotoIds = null,
+                                            proofNote = null,
+                                        ),
+                                    )
+                                }
                             }
                         }
+                        }
                     }
-                    }
-                }
 
-                loadTodayAttendance(token, context)
+                    loadTodayAttendance(token, context)
+                }
             } catch (cancelled: CancellationException) {
+                timingOutcome = AttendanceTiming.Outcome.CANCELLED
                 rollbackOptimistic(previousState)
                 throw cancelled
             } catch (e: Exception) {
+                timingOutcome = AttendanceTiming.Outcome.FAILED
                 val failure = try {
                     AttendanceFailure.route(e)
                 } catch (cancelled: CancellationException) {
@@ -668,6 +691,7 @@ class AttendanceFlowViewModel(
                 if (failure == AttendanceFailure.Offline && context != null &&
                     queueOfflinePunch(mode, punchIso, latitude, longitude, selfieFile, address, context)
                 ) {
+                    timingOutcome = AttendanceTiming.Outcome.OFFLINE
                     return@launch
                 }
                 // Server rejection, or the offline queue itself failed — restore
@@ -679,6 +703,7 @@ class AttendanceFlowViewModel(
                     _events.emit(AttendanceFlowEvent.SubmissionFailed(mode, message))
                 }
             } finally {
+                timing.finish(if (mode == PunchMode.PUNCH_IN) AttendanceTiming.Flow.PUNCH_IN else AttendanceTiming.Flow.PUNCH_OUT, timingOutcome, IssueReporter::attendanceTiming)
                 submission.finish()
                 _uiState.update { it.copy(isSubmitting = false) }
             }
