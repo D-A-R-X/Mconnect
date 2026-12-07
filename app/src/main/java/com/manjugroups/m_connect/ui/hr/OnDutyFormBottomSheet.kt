@@ -648,9 +648,10 @@ class OnDutyFormBottomSheet : BottomSheetDialogFragment() {
         }
     }
 
-    /** Best-effort current location for the on-duty trip start. Uses
-     *  the same Fused client pattern as the rest of the attendance
-     *  flow. Returns null if permission is missing or no fix arrives. */
+    /** Best-effort current location for the on-duty trip start, with the
+     *  attendance 30 s rule ([PunchLocationReader]). Returns null if
+     *  permission is missing or no fix arrives within 6 s; it used to wait
+     *  with no limit and then accept a last-known fix of any age. */
     private suspend fun fetchCurrentLocationOrNull(
         ctx: android.content.Context,
     ): android.location.Location? {
@@ -661,15 +662,7 @@ class OnDutyFormBottomSheet : BottomSheetDialogFragment() {
             ctx, android.Manifest.permission.ACCESS_COARSE_LOCATION,
         ) == android.content.pm.PackageManager.PERMISSION_GRANTED
         if (!hasFine && !hasCoarse) return null
-        return try {
-            val client = com.google.android.gms.location
-                .LocationServices.getFusedLocationProviderClient(ctx)
-            val token = com.google.android.gms.tasks.CancellationTokenSource().token
-            client.getCurrentLocation(
-                com.google.android.gms.location.Priority.PRIORITY_HIGH_ACCURACY,
-                token,
-            ).await() ?: client.lastLocation.await()
-        } catch (_: Exception) { null }
+        return PunchLocationReader.read(ctx, listOf(6_000L))
     }
 
     private inner class ListAdapter : RecyclerView.Adapter<ListAdapter.VH>() {
