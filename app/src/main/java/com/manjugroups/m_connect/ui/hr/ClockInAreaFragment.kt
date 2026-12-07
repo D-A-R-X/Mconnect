@@ -2,6 +2,9 @@ package com.manjugroups.m_connect.ui.hr
 
 import com.manjugroups.m_connect.ui.common.toastSafe
 
+import com.manjugroups.m_connect.attendance.AttendanceTiming
+import com.manjugroups.m_connect.network.IssueReporter
+
 import android.app.Activity
 import android.Manifest
 import android.content.ClipData
@@ -603,8 +606,21 @@ class ClockInAreaFragment : Fragment(), OnMapReadyCallback {
             location.time, System.currentTimeMillis(), FRESH_FIX_MS)
     }
 
-    @android.annotation.SuppressLint("MissingPermission")
+    /** Times how long this screen waited for a location; the read itself is unchanged. */
     private suspend fun fetchLocationOrNull(): Location? {
+        val timing = AttendanceTiming()
+        var outcome = AttendanceTiming.Outcome.FAILED
+        try {
+            return timing.stage(AttendanceTiming.Stage.GPS) { fetchLocationOrNullUntraced() }.also {
+                if (it != null) outcome = AttendanceTiming.Outcome.SUCCESS
+            }
+        } finally {
+            timing.finish(AttendanceTiming.Flow.LOCATION, outcome, IssueReporter::attendanceTiming)
+        }
+    }
+
+    @android.annotation.SuppressLint("MissingPermission")
+    private suspend fun fetchLocationOrNullUntraced(): Location? {
         if (!isAdded) return null
         val appContext = requireContext().applicationContext
         return locationReads.read(viewLifecycleOwner.lifecycleScope, Unit) {

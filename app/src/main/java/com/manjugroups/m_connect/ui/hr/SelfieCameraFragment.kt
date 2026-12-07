@@ -2,6 +2,8 @@ package com.manjugroups.m_connect.ui.hr
 
 import com.manjugroups.m_connect.ui.common.toastSafe
 
+import com.manjugroups.m_connect.attendance.AttendanceTiming
+import com.manjugroups.m_connect.network.IssueReporter
 import android.Manifest
 import android.content.pm.PackageManager
 import android.graphics.Color
@@ -266,6 +268,18 @@ class SelfieCameraFragment : Fragment(), OnMapReadyCallback {
     }
 
     private suspend fun getCurrentLocationOrNull(): Location? {
+        val timing = AttendanceTiming()
+        var outcome = AttendanceTiming.Outcome.FAILED
+        try {
+            return timing.stage(AttendanceTiming.Stage.GPS) { getCurrentLocationOrNullUntraced() }.also {
+                if (it != null) outcome = AttendanceTiming.Outcome.SUCCESS
+            }
+        } finally {
+            timing.finish(AttendanceTiming.Flow.LOCATION, outcome, IssueReporter::attendanceTiming)
+        }
+    }
+
+    private suspend fun getCurrentLocationOrNullUntraced(): Location? {
         return try {
             val client = LocationServices.getFusedLocationProviderClient(requireContext())
             // TIME-BOX the fresh fix — a high-accuracy fix can hang indefinitely
