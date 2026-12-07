@@ -482,6 +482,13 @@ class AppLibraryFragment : Fragment() {
             row = binding.itemMarketingSiteVisits,
             allowed = session.hasPermission("marketing.siteVisits.view"),
         ) { openScreen(SiteVisitsFragment()) }
+        // SV Analysis — read-only day counts by status and AVP (the web Site
+        // Visit Analysis page). Exactly the Site Visits gate; the server
+        // decides which SVs each viewer is counted for.
+        bindIamEntry(
+            row = binding.itemMarketingSvAnalysis,
+            allowed = session.hasPermission("marketing.siteVisits.view"),
+        ) { openScreen(com.manjugroups.m_connect.ui.marketing.SvAnalysisFragment.newInstance()) }
         // The dialer lives inside My Work now (keypad + Call). A separate Dialer
         // row stays only for staff with dialer rights who can't open My Work,
         // so nobody loses the dialer (or its Available/Break status).
@@ -896,6 +903,7 @@ class AppLibraryFragment : Fragment() {
                     R.id.itemMarketingCpApprovals,
                     R.id.itemMarketingSvApprovals,
                     R.id.itemMarketingSiteVisits,
+                    R.id.itemMarketingSvAnalysis,
                     R.id.itemMarketingMyLeads,
                     R.id.itemMarketingDialer,
                     R.id.itemMarketingMyWork,

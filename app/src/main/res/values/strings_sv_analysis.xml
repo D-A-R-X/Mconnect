@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SV Analysis (read-only): Marketing > SV Analysis in the App Library. -->
+<resources>
+    <string name="sv_analysis_title">SV Analysis</string>
+    <string name="sv_analysis_all_projects">All projects</string>
+    <string name="sv_analysis_pick_project">Project</string>
+    <string name="sv_analysis_total">Total SVs</string>
+    <string name="sv_analysis_avp_heading">AVP-wise</string>
+    <string name="sv_analysis_avp_hint">Tap a count to see those SVs.</string>
+    <string name="sv_analysis_avp_total">Total %1$d</string>
+    <string name="sv_analysis_empty">No SVs for this day</string>
+    <string name="sv_analysis_partial">Counts may be partial</string>
+    <string name="sv_analysis_no_access">You don\'t have access to Site Visit Analysis</string>
+    <string name="sv_analysis_failed">Couldn\'t load. Pull to refresh.</string>
+    <string name="sv_analysis_list_failed">Couldn\'t load these SVs.</string>
+    <string name="sv_analysis_list_empty">No site visits.</string>
+    <string name="sv_analysis_try_again">Try again</string>
+    <string name="sv_analysis_load_more">Load more</string>
+    <string name="sv_analysis_loading_more">Loading</string>
+    <string name="sv_analysis_close">Close</string>
+    <string name="sv_analysis_pick_date">Pick a day</string>
+    <string name="sv_analysis_projects_failed">Couldn\'t load the projects. Try again.</string>
+</resources>

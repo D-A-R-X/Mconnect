@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SV Analysis status colours: the web page's box dots and status pills
+     (Tailwind amber / slate / sky / teal / violet / emerald / red). -->
+<resources>
+    <color name="sv_analysis_pending_dot">#FFF59E0B</color>
+    <color name="sv_analysis_pending_pill">#FFFEF3C7</color>
+    <color name="sv_analysis_pending_text">#FF92400E</color>
+
+    <color name="sv_analysis_scheduled_dot">#FF64748B</color>
+    <color name="sv_analysis_scheduled_pill">#FFF1F5F9</color>
+    <color name="sv_analysis_scheduled_text">#FF334155</color>
+
+    <color name="sv_analysis_enroute_dot">#FF0EA5E9</color>
+    <color name="sv_analysis_enroute_pill">#FFE0F2FE</color>
+    <color name="sv_analysis_enroute_text">#FF075985</color>
+
+    <color name="sv_analysis_onsite_dot">#FF14B8A6</color>
+    <color name="sv_analysis_onsite_pill">#FFCCFBF1</color>
+    <color name="sv_analysis_onsite_text">#FF115E59</color>
+
+    <color name="sv_analysis_counselling_dot">#FF8B5CF6</color>
+    <color name="sv_analysis_counselling_pill">#FFEDE9FE</color>
+    <color name="sv_analysis_counselling_text">#FF5B21B6</color>
+
+    <color name="sv_analysis_completed_dot">#FF059669</color>
+    <color name="sv_analysis_completed_pill">#FFD1FAE5</color>
+    <color name="sv_analysis_completed_text">#FF065F46</color>
+
+    <color name="sv_analysis_cancelled_dot">#FFEF4444</color>
+    <color name="sv_analysis_cancelled_pill">#FFFEE2E2</color>
+    <color name="sv_analysis_cancelled_text">#FF991B1B</color>
+</resources>
