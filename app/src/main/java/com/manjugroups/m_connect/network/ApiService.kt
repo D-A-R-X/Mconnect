@@ -1466,6 +1466,13 @@ interface ApiService {
         @Query("cpVisitId") cpVisitId: String? = null,
     ): BookingVisitSourceResponse
 
+    /** Which staff are on the GM / AVP IAM template (web
+     *  staff.bookingGmTemplateRule). Filters the booking General Manager picker. */
+    @GET("api/bookings/gm-template-rule")
+    suspend fun getBookingGmTemplateRule(
+        @Header("Authorization") token: String,
+    ): BookingGmTemplateRuleResponse
+
     @GET("api/bookings/client-source-options")
     suspend fun getBookingClientSourceOptions(
         @Header("Authorization") token: String,
@@ -4168,6 +4175,35 @@ data class BookingPlotPrefillResponse(
     val fields: BookingPlotPrefillFields? = null,
     val schedules: List<BookingPaymentSchedulePrefill>? = emptyList(),
     val error: String? = null,
+)
+
+/** GET /api/bookings/gm-template-rule (web lib/booking-original-staff.ts
+ *  BookingGmTemplateRule). `kind` is "gm" or "avp". */
+data class BookingGmTemplateRuleResponse(
+    val success: Boolean,
+    val rule: BookingGmTemplateRule? = null,
+    val error: String? = null,
+)
+
+data class BookingGmTemplateRule(
+    val templates: List<BookingGmTemplate>? = null,
+    val designations: List<BookingGmTemplateDesignation>? = null,
+)
+
+data class BookingGmTemplate(
+    val id: String? = null,
+    val kind: String? = null,
+)
+
+data class BookingGmTemplateDesignation(
+    val name: String? = null,
+    val kind: String? = null,
+    val departments: List<BookingGmTemplateDepartment>? = null,
+)
+
+data class BookingGmTemplateDepartment(
+    val department: String? = null,
+    val kind: String? = null,
 )
 
 /** GET /api/bookings/visit-source: `source` is null when the number has no

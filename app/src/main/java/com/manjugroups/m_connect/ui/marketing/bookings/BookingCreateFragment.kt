@@ -34,6 +34,8 @@ import com.manjugroups.m_connect.ui.common.SearchableSelectionDialog
 import com.manjugroups.m_connect.ui.common.BookingUploadFieldView
 import com.manjugroups.m_connect.ui.common.navigateUp
 import com.manjugroups.m_connect.ui.common.showOnce
+import com.manjugroups.m_connect.ui.home.BookingGmTemplateRuleLoader
+import com.manjugroups.m_connect.ui.home.BookingSourceRules
 import com.manjugroups.m_connect.ui.hr.CalendarRangePickerSheet
 import com.manjugroups.m_connect.util.ongoingOnly
 import kotlinx.coroutines.launch
@@ -87,6 +89,9 @@ class BookingCreateFragment : Fragment() {
     private var telecallerId: String? = null
     private var discountApproverId: String? = null
     private var staffCache: List<StaffData> = emptyList()
+    // GM / AVP IAM template rule for the General Manager picker (web parity),
+    // loaded on the first GM tap. Null result = all staff, as before.
+    private val gmRuleLoader by lazy { BookingGmTemplateRuleLoader(api) { session.bearerToken } }
 
     // Dates (yyyy-MM-dd).
     private var bookingDate = todayYmd()
@@ -221,7 +226,7 @@ class BookingCreateFragment : Fragment() {
         tv(R.id.tvBookingUnit).setOnClickListener { pickUnit() }
         tv(R.id.tvDiscountApprovedBy).setOnClickListener { pickStaff("Discount Approved By") { s -> discountApproverId = s.id } }
         tv(R.id.tvStaffAvp).setOnClickListener { pickStaff("AVP") { s -> avpId = s.id } }
-        tv(R.id.tvStaffGm).setOnClickListener { pickStaff("General Manager") { s -> gmId = s.id } }
+        tv(R.id.tvStaffGm).setOnClickListener { pickGm() }
         tv(R.id.tvStaffSeniorManager).setOnClickListener { pickStaff("Senior Manager") { s -> seniorManagerId = s.id } }
         tv(R.id.tvStaffBdo).setOnClickListener { pickStaff("BDO") { s -> bdoId = s.id } }
         tv(R.id.tvStaffTelecaller).setOnClickListener { pickStaff("Telecaller") { s -> telecallerId = s.id } }
@@ -741,10 +746,27 @@ class BookingCreateFragment : Fragment() {
         }
     }
 
-    private fun pickStaff(title: String, onPick: (StaffData) -> Unit) {
+    /** General Manager: only staff on the GM or AVP IAM template, like the web. */
+    private fun pickGm() {
         if (staffCache.isEmpty()) { toast("Loading staff…"); loadStaff(); return }
+        gmRuleLoader.cached?.let { rule ->
+            pickStaff("General Manager", BookingSourceRules.gmPickerStaff(staffCache, rule)) { s -> gmId = s.id }
+            return
+        }
+        val scope = viewLifecycleOwner.lifecycleScope
+        val request = gmRuleLoader.load(scope)
+        scope.launch {
+            val rule = request.await()
+            if (!isAdded || view == null) return@launch
+            pickStaff("General Manager", BookingSourceRules.gmPickerStaff(staffCache, rule)) { s -> gmId = s.id }
+        }
+    }
+
+    private fun pickStaff(title: String, items: List<StaffData> = staffCache, onPick: (StaffData) -> Unit) {
+        if (staffCache.isEmpty()) { toast("Loading staff…"); loadStaff(); return }
+        if (items.isEmpty()) { toast("No staff found"); return }
         val ctx = context ?: return
-        val options = staffCache.map { s ->
+        val options = items.map { s ->
             SearchableOption(s, s.name ?: s.id.orEmpty(),
                 listOfNotNull(s.designation, s.department).joinToString(" · "))
         }
