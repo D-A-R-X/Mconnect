@@ -695,6 +695,29 @@ interface GeoTrackApi {
         @Body body: SiteVisitIdRequest,
     ): GeoTrackResponse
 
+    // Site Visit Analysis (read-only, the web /marketing/site-visits/analysis
+    // page): one day's SV counts by status, in total and per AVP. Who sees
+    // what is decided by the server. date = YYYY-MM-DD; null projectId = all.
+    @GET("api/marketing/siteVisits/analysis/summary")
+    suspend fun getSvAnalysisSummary(
+        @Header("Authorization") token: String,
+        @Query("date") date: String,
+        @Query("projectId") projectId: String? = null,
+    ): SvAnalysisSummaryResponse
+
+    // The SVs behind one count. bucket = pending | scheduled | enroute |
+    // onsite | counselling | completed | cancelled (null = every status);
+    // avpKey = an AVP's key from the summary (null = every AVP); limit 1..200.
+    @GET("api/marketing/siteVisits/analysis/list")
+    suspend fun getSvAnalysisList(
+        @Header("Authorization") token: String,
+        @Query("date") date: String,
+        @Query("projectId") projectId: String? = null,
+        @Query("bucket") bucket: String? = null,
+        @Query("avpKey") avpKey: String? = null,
+        @Query("limit") limit: Int? = null,
+    ): SvAnalysisListResponse
+
     // Returns the enriched CP visit (lead + client + place + fieldVisit +
     // arrivalProof) used by the Completed Visit Detail screen. Mirrors the
     // web's clientPlaceVisits.get() Convex query.
