@@ -79,6 +79,17 @@
             android:textSize="11sp" />
     </LinearLayout>
 
+    <!-- Managers' Select mode. -->
+    <CheckBox
+        android:id="@+id/cbLensStaffSelect"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="8dp"
+        android:buttonTint="?attr/colorButtonPrimary"
+        android:clickable="false"
+        android:focusable="false"
+        android:visibility="gone" />
+
     <ImageView
         android:id="@+id/ivLensChevron"
         android:layout_width="20dp"

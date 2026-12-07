@@ -28,10 +28,16 @@ import com.manjugroups.m_connect.ui.common.pushDetail
 import kotlinx.coroutines.launch
 
 /**
- * HR > Lens Enrollment > a staff member's saved photos. Per pose: retake
- * (camera asks for just that pose) or delete; plus Send to Lens for photos
- * waiting for Lens, Retake all (Replace earlier photos) and Delete all.
- * Delete removes our stored photo only; it never calls Lens.
+ * A staff member's saved Lens photos, in two modes:
+ *
+ * - **Manager** (staff list → a person): per pose retake or delete; Send to
+ *   Lens; Retake all; Delete all; and, once the server has self-enrollment,
+ *   enable re-enroll for ticked photos or all photos, or turn it off.
+ *   Delete removes our stored photo only; it never calls Lens.
+ * - **Self** ("My face enrollment", Home task card): the signed-in staff
+ *   member's own photos from /api/lens/me. Enroll the first time; re-enroll
+ *   only what a manager enabled; otherwise request a re-enroll.
+ *   No delete, no Send to Lens, no free retake.
  */
 class LensCapturesFragment : Fragment() {
 
@@ -41,10 +47,22 @@ class LensCapturesFragment : Fragment() {
     private lateinit var session: SessionManager
     private var skeletonAnim: ObjectAnimator? = null
 
-    private val staffId by lazy { requireArguments().getString(ARG_STAFF_ID).orEmpty() }
-    private val staffName by lazy { requireArguments().getString(ARG_NAME).orEmpty() }
-    private val employeeCode by lazy { requireArguments().getString(ARG_CODE) }
+    private val selfMode by lazy { requireArguments().getBoolean(ARG_SELF, false) }
+    private val argStaffId by lazy { requireArguments().getString(ARG_STAFF_ID).orEmpty() }
+    private val argName by lazy { requireArguments().getString(ARG_NAME).orEmpty() }
+    private val argCode by lazy { requireArguments().getString(ARG_CODE) }
     private val existingSamples by lazy { requireArguments().getInt(ARG_EXISTING, 0) }
+
+    /** Self mode reads these from the session / server. */
+    private val staffId: String get() = if (selfMode) session.staffId.orEmpty() else argStaffId
+    private val staffName: String get() = if (selfMode) session.userName.orEmpty() else argName
+    private val employeeCode: String?
+        get() = if (selfMode) LensMeStore.state.value.me?.employeeCode ?: argCode else argCode
+
+    /** Manager: Select mode and the ticked poses. */
+    private var selecting = false
+    private val selected = linkedSetOf<LensPose>()
+    private var manageReenroll = false
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
         _binding = FragmentLensCapturesBinding.inflate(inflater, container, false)
@@ -64,43 +82,48 @@ class LensCapturesFragment : Fragment() {
             as? android.view.inputmethod.InputMethodManager)
             ?.hideSoftInputFromWindow(view.windowToken ?: requireActivity().window.decorView.windowToken, 0)
         session = SessionManager(requireContext())
-        if (!LensStaffFragment.isAvailable(session) || staffId.isBlank()) {
+        val allowed = if (selfMode) LensAccess.canSeeSelf(requireContext(), session)
+        else LensAccess.canOpenStaff(requireContext(), session, argStaffId)
+        if (!allowed || staffId.isBlank()) {
             parentFragmentManager.popBackStack()
             return
         }
+        manageReenroll = !selfMode && LensAccess.canManageReenroll(requireContext(), session)
         com.manjugroups.m_connect.ui.common.StatusBarInsets.padHeader(binding.lensCapturesHeader, fixedHeight = true)
-        binding.tvLensCapName.text = staffName.ifBlank { getString(R.string.lens_captures_title) }
+        binding.tvLensCapName.text = when {
+            selfMode -> getString(R.string.lens_self_title)
+            else -> argName.ifBlank { getString(R.string.lens_captures_title) }
+        }
 
         binding.btnLensCapSend.setOnClickListener {
             Floater.info("Sending the photos to Lens…")
             viewModel.sendPending(session.bearerToken, staffId, ::onActionDone)
         }
-        binding.btnLensCapRetakeAll.setOnClickListener {
-            parentFragmentManager.pushDetail(
-                LensEnrollFragment.newInstance(
-                    staffId = staffId,
-                    name = staffName,
-                    employeeCode = employeeCode,
-                    existingSamples = existingSamples,
-                    replace = true,
-                    resultKey = ENROLL_KEY,
-                ),
-            )
-        }
+        binding.btnLensCapRetakeAll.setOnClickListener { pushFullCapture(replace = true) }
         binding.btnLensCapDeleteAll.setOnClickListener { confirmDelete(null, null) }
+        binding.btnLensCapSelect.setOnClickListener {
+            selecting = !selecting
+            selected.clear()
+            render(viewModel.state.value)
+        }
 
-        // A retake / re-enrollment from this screen finished: reload and tell the list.
+        // A retake / (re-)enrollment from this screen finished: reload and tell the list.
         setFragmentResultListener(ENROLL_KEY) { _, _ ->
-            viewModel.load(session.bearerToken, staffId, silent = true)
+            reload()
             notifyChanged()
         }
 
-        if (!viewModel.state.value.loaded) viewModel.load(session.bearerToken, staffId)
+        if (!viewModel.state.value.loaded) reload(silent = false)
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 viewModel.state.collect(::render)
             }
         }
+    }
+
+    private fun reload(silent: Boolean = true) {
+        viewModel.load(session.bearerToken, staffId, silent = silent, self = selfMode)
+        if (selfMode) LensMeStore.refresh(requireContext(), session.bearerToken, session.staffId, force = true)
     }
 
     private fun onActionDone(ok: Boolean, message: String) {
@@ -114,6 +137,20 @@ class LensCapturesFragment : Fragment() {
 
     private fun notifyChanged() {
         setFragmentResult(RESULT_KEY, Bundle().apply { putString(ARG_STAFF_ID, staffId) })
+        if (selfMode) LensMeStore.refresh(requireContext(), session.bearerToken, session.staffId, force = true)
+    }
+
+    private fun pushFullCapture(replace: Boolean) {
+        parentFragmentManager.pushDetail(
+            LensEnrollFragment.newInstance(
+                staffId = staffId,
+                name = staffName,
+                employeeCode = employeeCode,
+                existingSamples = if (selfMode) (viewModel.state.value.enrollment?.faceSamples ?: 0) else existingSamples,
+                replace = replace,
+                resultKey = ENROLL_KEY,
+            ),
+        )
     }
 
     private fun render(state: LensCapturesUiState) {
@@ -140,13 +177,116 @@ class LensCapturesFragment : Fragment() {
             state.waiting > 0 -> getString(R.string.lens_captures_status_waiting, state.waiting)
             samples > 0 && count == 0 -> getString(R.string.lens_captures_status_enrolled_none, samples)
             samples > 0 -> getString(R.string.lens_captures_status_enrolled, samples)
+            count == 0 && selfMode -> getString(R.string.lens_self_status_none)
             count == 0 -> getString(R.string.lens_captures_status_none)
             else -> getString(R.string.lens_captures_status_enrolled, count)
         }
-        b.tvLensCapStatus.setTextColor(attrColor(if (state.waiting > 0) R.attr.colorWarning else R.attr.colorForegroundSecondary))
+        // Waiting for Lens is the admin's job (Send to Lens), not the staff member's.
+        b.tvLensCapStatus.setTextColor(
+            attrColor(if (state.waiting > 0 && !selfMode) R.attr.colorWarning else R.attr.colorForegroundSecondary),
+        )
 
+        renderBanner(state)
+        if (selfMode) renderSelfActions(state, busy) else renderManagerActions(state, busy, count)
         renderGrid(state, busy)
+    }
 
+    private fun renderBanner(state: LensCapturesUiState) {
+        val b = _binding ?: return
+        val grant = state.grant
+        val request = state.request
+        val by = { name: String? -> name?.takeIf { it.isNotBlank() } ?: getString(R.string.lens_admin_label) }
+        val text: String? = when {
+            selfMode && grant != null -> if (grant.all == true) {
+                getString(R.string.lens_banner_grant_all, by(grant.grantedByName))
+            } else {
+                getString(R.string.lens_banner_grant_some, by(grant.grantedByName), LensSelfRules.scopeLabel(grant.all, grant.poses))
+            }
+            selfMode && request?.status == "pending" ->
+                getString(R.string.lens_banner_request_pending, LensSelfRules.scopeLabel(request.all, request.poses))
+            selfMode && request?.status == "rejected" -> request.decisionNote?.takeIf { it.isNotBlank() }
+                ?.let { getString(R.string.lens_banner_request_rejected_note, by(request.decidedByName), it) }
+                ?: getString(R.string.lens_banner_request_rejected, by(request.decidedByName))
+            !selfMode && grant != null ->
+                getString(R.string.lens_banner_staff_grant, LensSelfRules.scopeLabel(grant.all, grant.poses), by(grant.grantedByName))
+            !selfMode && request?.status == "pending" -> getString(
+                R.string.lens_banner_staff_request,
+                LensSelfRules.scopeLabel(request.all, request.poses),
+                request.reason?.takeIf { it.isNotBlank() }?.let { ": “$it”" } ?: ".",
+            )
+            else -> null
+        }
+        b.tvLensCapBanner.isVisible = text != null
+        b.tvLensCapBanner.text = text
+    }
+
+    private fun renderSelfActions(state: LensCapturesUiState, busy: Boolean) {
+        val b = _binding ?: return
+        val actions = LensSelfRules.selfActions(state.task, state.grant, state.request, state.captures)
+        b.btnLensCapSelect.isVisible = false
+        b.btnLensCapSend.isVisible = false
+        b.lensCapAdminRow.isVisible = false
+
+        // Enroll my face (first time) / Re-enroll all photos (manager enabled all).
+        val primary = when {
+            actions.reenrollAll -> getString(R.string.lens_self_reenroll_all)
+            actions.enrollFirstTime -> getString(R.string.lens_self_enroll)
+            else -> null
+        }
+        b.btnLensCapPrimary.isVisible = primary != null && state.loaded
+        b.btnLensCapPrimary.text = primary
+        b.btnLensCapPrimary.isEnabled = !busy
+        b.btnLensCapPrimary.setOnClickListener { pushFullCapture(replace = actions.reenrollAll) }
+
+        // Request re-enroll / Cancel request.
+        val secondary = when {
+            actions.canCancelRequest -> getString(R.string.lens_self_cancel_request)
+            actions.canRequest -> getString(R.string.lens_self_request)
+            else -> null
+        }
+        b.btnLensCapReenroll.isVisible = secondary != null && state.loaded
+        b.btnLensCapReenroll.text = if (state.busy == "request" || state.busy == "cancel") "…" else secondary
+        b.btnLensCapReenroll.isEnabled = !busy
+        b.btnLensCapReenroll.setOnClickListener {
+            if (actions.canCancelRequest) {
+                viewModel.cancelRequest(session.bearerToken, ::onActionDone)
+            } else {
+                LensReenrollRequestSheet.show(requireContext(), state.captures) { all, poses, reason ->
+                    viewModel.request(session.bearerToken, all, poses, reason, ::onActionDone)
+                }
+            }
+        }
+    }
+
+    private fun renderManagerActions(state: LensCapturesUiState, busy: Boolean, count: Int) {
+        val b = _binding ?: return
+        b.btnLensCapSelect.isVisible = manageReenroll && state.loaded
+        b.btnLensCapSelect.text = getString(if (selecting) R.string.lens_select_cancel else R.string.lens_select)
+
+        if (selecting) {
+            // Select mode: only the "enable for ticked photos" action.
+            b.btnLensCapSend.isVisible = false
+            b.lensCapAdminRow.isVisible = false
+            b.btnLensCapReenroll.isVisible = false
+            b.btnLensCapPrimary.isVisible = true
+            b.btnLensCapPrimary.text = if (selected.size == 1) getString(R.string.lens_enable_selected_one)
+            else getString(R.string.lens_enable_selected, selected.size)
+            b.btnLensCapPrimary.isEnabled = !busy && selected.isNotEmpty()
+            b.btnLensCapPrimary.setOnClickListener {
+                val poses = selected.toList()
+                viewModel.grant(session.bearerToken, staffId, all = false, poses = poses) { ok, msg ->
+                    if (ok) {
+                        selecting = false
+                        selected.clear()
+                    }
+                    onActionDone(ok, msg)
+                }
+            }
+            return
+        }
+
+        b.btnLensCapPrimary.isVisible = false
+        b.lensCapAdminRow.isVisible = true
         b.btnLensCapSend.isVisible = state.waiting > 0
         b.btnLensCapSend.text = if (state.busy == "send") getString(R.string.lens_sending)
         else getString(R.string.lens_captures_send, state.waiting)
@@ -154,6 +294,22 @@ class LensCapturesFragment : Fragment() {
         b.btnLensCapRetakeAll.isEnabled = !busy && state.loaded
         b.btnLensCapDeleteAll.isVisible = count > 0
         b.btnLensCapDeleteAll.isEnabled = !busy
+
+        // Enable re-enroll (all photos) / Turn off re-enroll.
+        b.btnLensCapReenroll.isVisible = manageReenroll && state.loaded
+        b.btnLensCapReenroll.text = when {
+            state.busy == "grant" || state.busy == "revoke" -> "…"
+            state.grant != null -> getString(R.string.lens_turn_off)
+            else -> getString(R.string.lens_enable_all)
+        }
+        b.btnLensCapReenroll.isEnabled = !busy
+        b.btnLensCapReenroll.setOnClickListener {
+            if (state.grant != null) {
+                viewModel.revoke(session.bearerToken, staffId, ::onActionDone)
+            } else {
+                viewModel.grant(session.bearerToken, staffId, all = true, poses = emptyList(), onDone = ::onActionDone)
+            }
+        }
     }
 
     private fun renderGrid(state: LensCapturesUiState, busy: Boolean) {
@@ -174,6 +330,8 @@ class LensCapturesFragment : Fragment() {
                 grid.addView(item.root)
             }
         }
+        val granted = LensSelfRules.grantedPoses(state.grant)
+        val selfActions = if (selfMode) LensSelfRules.selfActions(state.task, state.grant, state.request, state.captures) else null
         poses.forEachIndexed { index, pose ->
             val item = ItemLensCaptureBinding.bind(grid.getChildAt(index))
             val photo = state.photoFor(pose)
@@ -201,6 +359,26 @@ class LensCapturesFragment : Fragment() {
                 else item.ivLensCap.load(url) { crossfade(true) }
             }
             item.tvLensCapEmpty.isVisible = photo == null
+            item.tvLensCapReenroll.isVisible = pose in granted && !selecting
+
+            // Select mode (managers): the whole tile toggles; per-photo buttons hide.
+            item.cbLensCapSelect.isVisible = selecting
+            item.cbLensCapSelect.isChecked = pose in selected
+            if (selecting) {
+                item.btnLensCapRetake.isVisible = false
+                item.btnLensCapDelete.isVisible = false
+                item.root.setOnClickListener {
+                    if (!selected.add(pose)) selected.remove(pose)
+                    render(viewModel.state.value)
+                }
+                return@forEachIndexed
+            }
+            item.root.setOnClickListener(null)
+            item.root.isClickable = false
+
+            // Self: retake only an enabled pose; never delete.
+            val canRetake = if (selfMode) pose in selfActions!!.retakePoses else true
+            item.btnLensCapRetake.isVisible = canRetake
             item.btnLensCapRetake.text = getString(if (photo == null) R.string.lens_capture_pose else R.string.lens_retake)
             item.btnLensCapRetake.isEnabled = !busy && state.loaded
             item.btnLensCapRetake.setOnClickListener {
@@ -208,7 +386,7 @@ class LensCapturesFragment : Fragment() {
                     LensEnrollFragment.newSinglePose(staffId, staffName, employeeCode, pose, ENROLL_KEY),
                 )
             }
-            item.btnLensCapDelete.isVisible = photo != null
+            item.btnLensCapDelete.isVisible = !selfMode && photo != null
             item.btnLensCapDelete.isEnabled = !busy
             item.btnLensCapDelete.text = if (state.busy == photo?.captureId) "…" else getString(R.string.lens_captures_delete)
             item.btnLensCapDelete.setOnClickListener { confirmDelete(photo?.captureId, pose) }
@@ -257,7 +435,9 @@ class LensCapturesFragment : Fragment() {
         private const val ARG_NAME = "name"
         private const val ARG_CODE = "employeeCode"
         private const val ARG_EXISTING = "existingSamples"
+        private const val ARG_SELF = "self"
 
+        /** Manager: a staff member's photos (from the staff list). */
         fun newInstance(staffId: String, name: String, employeeCode: String?, existingSamples: Int) =
             LensCapturesFragment().apply {
                 arguments = Bundle().apply {
@@ -267,5 +447,10 @@ class LensCapturesFragment : Fragment() {
                     putInt(ARG_EXISTING, existingSamples)
                 }
             }
+
+        /** "My face enrollment": the signed-in staff member's own photos. */
+        fun newSelf() = LensCapturesFragment().apply {
+            arguments = Bundle().apply { putBoolean(ARG_SELF, true) }
+        }
     }
 }

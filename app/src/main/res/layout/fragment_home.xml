@@ -87,6 +87,14 @@
                 android:paddingTop="20dp"
                 android:paddingBottom="20dp">
 
+                <!-- Pinned Lens face-enrollment task (LensEnrollTaskCard). Gone
+                     until GET /api/lens/me returns a task. -->
+                <FrameLayout
+                    android:id="@+id/lensEnrollTaskSlot"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:visibility="gone" />
+
                 <include
                     android:id="@+id/homeOverviewInclude"
                     layout="@layout/layout_home_overview" />

@@ -115,6 +115,56 @@ interface ApiService {
         @Body body: LensPendingRequest,
     ): Response<LensEnrollResponse>
 
+    // Lens self-enrollment + re-enroll (docs/lens-self-enrollment-web-api.md).
+    // A 404 on /api/lens/me means the server isn't deployed with it yet: the
+    // app then hides every part of this feature.
+
+    /** The signed-in staff member's own Lens state: task, photos, open re-enroll, request. */
+    @GET("api/lens/me")
+    suspend fun getLensMe(@Header("Authorization") token: String): Response<LensMeResponse>
+
+    /** Staff asks a manager to enable re-enroll (all photos or some poses). */
+    @POST("api/lens/reenroll/request")
+    suspend fun requestLensReenroll(
+        @Header("Authorization") token: String,
+        @Body body: LensReenrollRequestBody,
+    ): Response<LensReenrollRequestResponse>
+
+    @POST("api/lens/reenroll/request/cancel")
+    suspend fun cancelLensReenrollRequest(
+        @Header("Authorization") token: String,
+        @Body body: LensRequestIdBody,
+    ): Response<LensSimpleResponse>
+
+    /** Managers: the re-enroll request queue. */
+    @GET("api/lens/reenroll/requests")
+    suspend fun getLensReenrollRequests(
+        @Header("Authorization") token: String,
+        @Query("status") status: String = "pending",
+        @Query("cursor") cursor: String? = null,
+        @Query("limit") limit: Int = 50,
+    ): Response<LensReenrollRequestsResponse>
+
+    @POST("api/lens/reenroll/requests/decide")
+    suspend fun decideLensReenrollRequest(
+        @Header("Authorization") token: String,
+        @Body body: LensReenrollDecideBody,
+    ): Response<LensSimpleResponse>
+
+    /** Managers: enable re-enroll for one or many staff (all photos or selected poses). */
+    @POST("api/lens/reenroll/grant")
+    suspend fun grantLensReenroll(
+        @Header("Authorization") token: String,
+        @Body body: LensReenrollGrantBody,
+    ): Response<LensReenrollGrantResponse>
+
+    /** Managers: turn re-enroll off for these staff. */
+    @POST("api/lens/reenroll/revoke")
+    suspend fun revokeLensReenroll(
+        @Header("Authorization") token: String,
+        @Body body: LensReenrollRevokeBody,
+    ): Response<LensReenrollRevokeResponse>
+
     // Staff
     @GET("api/hr/staff")
     suspend fun getStaff(
@@ -1682,6 +1732,8 @@ interface ApiService {
 data class LensStaffResponse(
     val items: List<LensStaffItem>? = null,
     val nextCursor: String? = null,
+    /** Re-enroll requests waiting for a manager (servers with self-enrollment). */
+    val pendingRequestCount: Int? = null,
 )
 
 data class LensStaffItem(
@@ -1695,6 +1747,9 @@ data class LensStaffItem(
     /** Live photos saved on the profile, and how many still wait for Lens. */
     val savedPhotos: Int? = null,
     val pendingPhotos: Int? = null,
+    /** Open re-enroll for this staff member, and their pending request (if any). */
+    val reenroll: LensReenrollGrant? = null,
+    val reenrollRequest: LensReenrollRequestInfo? = null,
 )
 
 data class LensPendingRequest(val staffId: String)
@@ -1703,6 +1758,8 @@ data class LensCapturesResponse(
     val success: Boolean? = null,
     val enrollment: LensEnrollmentInfo? = null,
     val captures: List<LensCaptureItem>? = null,
+    val reenroll: LensReenrollGrant? = null,
+    val reenrollRequest: LensReenrollRequestInfo? = null,
 )
 
 data class LensCaptureItem(
@@ -1713,6 +1770,8 @@ data class LensCaptureItem(
     val capturedAt: Double? = null,
     val capturedByName: String? = null,
     val url: String? = null,
+    /** True when this photo's pose is in the open re-enroll. */
+    val reenroll: Boolean? = null,
 )
 
 data class LensDeleteRequest(
@@ -1773,6 +1832,124 @@ data class LensFailedPhoto(
     val pose: String? = null,
     val code: String? = null,
     val message: String? = null,
+)
+
+/** GET /api/lens/me. Every field optional so a partial server reply still parses. */
+data class LensMeResponse(
+    val success: Boolean? = null,
+    val staffId: String? = null,
+    val employeeCode: String? = null,
+    val name: String? = null,
+    val canManage: Boolean? = null,
+    val selfEnrollRequired: Boolean? = null,
+    /** "enroll", "reenroll" or null: what the pinned Home task asks for. */
+    val task: String? = null,
+    val enrollment: LensEnrollmentInfo? = null,
+    val captures: List<LensCaptureItem>? = null,
+    val reenroll: LensReenrollGrant? = null,
+    val request: LensReenrollRequestInfo? = null,
+)
+
+/** An open re-enroll: every photo ([all]) or only these [poses]. */
+data class LensReenrollGrant(
+    val grantId: String? = null,
+    val all: Boolean? = null,
+    val poses: List<String>? = null,
+    val note: String? = null,
+    val grantedByName: String? = null,
+    val grantedAt: Double? = null,
+)
+
+data class LensReenrollRequestInfo(
+    val requestId: String? = null,
+    /** "pending", "approved", "rejected" or "cancelled". */
+    val status: String? = null,
+    val all: Boolean? = null,
+    val poses: List<String>? = null,
+    val reason: String? = null,
+    val requestedAt: Double? = null,
+    val decidedByName: String? = null,
+    val decidedAt: Double? = null,
+    val decisionNote: String? = null,
+)
+
+data class LensReenrollRequestBody(
+    val all: Boolean,
+    val poses: List<String>,
+    val reason: String? = null,
+)
+
+data class LensRequestIdBody(val requestId: String)
+
+data class LensReenrollRequestResponse(
+    val success: Boolean? = null,
+    val request: LensReenrollRequestInfo? = null,
+    val error: String? = null,
+    val code: String? = null,
+)
+
+data class LensSimpleResponse(
+    val success: Boolean? = null,
+    val error: String? = null,
+    val code: String? = null,
+)
+
+data class LensReenrollQueueItem(
+    val requestId: String? = null,
+    val staffId: String? = null,
+    val employeeCode: String? = null,
+    val name: String? = null,
+    val department: String? = null,
+    val designation: String? = null,
+    val photoUrl: String? = null,
+    val all: Boolean? = null,
+    val poses: List<String>? = null,
+    val reason: String? = null,
+    val requestedAt: Double? = null,
+    val status: String? = null,
+)
+
+data class LensReenrollRequestsResponse(
+    val success: Boolean? = null,
+    val items: List<LensReenrollQueueItem>? = null,
+    val nextCursor: String? = null,
+    val pendingCount: Int? = null,
+)
+
+data class LensReenrollDecideBody(
+    val requestId: String,
+    val approve: Boolean,
+    val note: String? = null,
+)
+
+data class LensReenrollGrantItem(
+    val staffId: String,
+    val all: Boolean,
+    val poses: List<String> = emptyList(),
+)
+
+data class LensReenrollGrantBody(
+    val items: List<LensReenrollGrantItem>,
+    val note: String? = null,
+)
+
+data class LensGrantSkipped(val staffId: String? = null, val reason: String? = null)
+
+data class LensReenrollGrantResponse(
+    val success: Boolean? = null,
+    val granted: Int? = null,
+    val skipped: List<LensGrantSkipped>? = null,
+    val error: String? = null,
+    val code: String? = null,
+)
+
+data class LensReenrollRevokeBody(val staffIds: List<String>)
+
+data class LensReenrollRevokeResponse(
+    val success: Boolean? = null,
+    val revoked: Int? = null,
+    val error: String? = null,
+    val code: String? = null,
 )
 
 // Auth models

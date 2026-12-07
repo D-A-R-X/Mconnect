@@ -447,12 +447,19 @@ class AppLibraryFragment : Fragment() {
             allowed = com.manjugroups.m_connect.ui.hr.SecurityFragment.isAvailable(session),
         ) { openScreen(com.manjugroups.m_connect.ui.hr.SecurityFragment.newInstance()) }
         // Lens Enrollment - capture staff faces for the Lens CCTV cameras.
-        // Super admins + an explicit lens.enroll grant only (not the broad
-        // isAdmin flag); the server enforces the same rule.
+        // Managers (super admin / lens.reenroll; legacy lens.enroll until the
+        // server has self-enrollment) get the staff list. Everyone else gets
+        // "My face enrollment" once the server supports it (LensAccess).
+        val lensList = com.manjugroups.m_connect.ui.lens.LensAccess.canSeeStaffList(requireContext(), session)
         bindIamEntry(
             row = binding.itemHrLensEnrollment,
-            allowed = com.manjugroups.m_connect.ui.lens.LensStaffFragment.isAvailable(session),
-        ) { openScreen(com.manjugroups.m_connect.ui.lens.LensStaffFragment()) }
+            allowed = lensList || com.manjugroups.m_connect.ui.lens.LensAccess.canSeeSelf(requireContext(), session),
+        ) {
+            openScreen(
+                if (lensList) com.manjugroups.m_connect.ui.lens.LensStaffFragment()
+                else com.manjugroups.m_connect.ui.lens.LensCapturesFragment.newSelf(),
+            )
+        }
 
         // ── Marketing ─────────────────────────────────────────────────────
         bindIamEntry(

@@ -13,6 +13,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import com.manjugroups.m_connect.network.LensReenrollGrantBody
+import com.manjugroups.m_connect.network.LensReenrollGrantItem
+import com.manjugroups.m_connect.network.LensReenrollRevokeBody
 
 data class LensStaffUiState(
     val query: String = "",
@@ -27,6 +30,10 @@ data class LensStaffUiState(
     val error: String? = null,
     /** Bumped on every completed first-page load so the list scrolls to top. */
     val generation: Int = 0,
+    /** Re-enroll requests waiting for a manager (null on servers without it). */
+    val pendingRequestCount: Int? = null,
+    /** A bulk re-enroll action is running. */
+    val bulkBusy: Boolean = false,
 )
 
 /** Lens Enrollment staff directory: search, cursor paging, refresh. */
@@ -85,6 +92,57 @@ class LensStaffViewModel : ViewModel() {
         }
     }
 
+    /** Managers: enable re-enroll (all photos) for every ticked staff member. */
+    fun bulkGrant(staffIds: List<String>, onDone: (Boolean, String) -> Unit) {
+        if (staffIds.isEmpty() || _state.value.bulkBusy) return
+        _state.update { it.copy(bulkBusy = true) }
+        viewModelScope.launch {
+            val (ok, message) = try {
+                val body = LensReenrollGrantBody(items = staffIds.map { LensReenrollGrantItem(staffId = it, all = true) })
+                val res = api.grantLensReenroll(token, body)
+                val r = res.body()
+                if (res.isSuccessful && r?.success != false) {
+                    val granted = r?.granted ?: staffIds.size
+                    val skipped = r?.skipped.orEmpty().size
+                    true to buildString {
+                        append("Re-enroll enabled for $granted staff.")
+                        if (skipped > 0) append(" $skipped skipped (no employee code or inactive).")
+                    }
+                } else {
+                    false to LensErrors.parse(res.code(), runCatching { res.errorBody()?.string() }.getOrNull()).message
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                false to ApiErrors.noticeFor(e, "Couldn't enable re-enroll.").text
+            }
+            _state.update { it.copy(bulkBusy = false) }
+            onDone(ok, message)
+            if (ok) reloadQuietly()
+        }
+    }
+
+    /** Managers: turn re-enroll off for every ticked staff member. */
+    fun bulkRevoke(staffIds: List<String>, onDone: (Boolean, String) -> Unit) {
+        if (staffIds.isEmpty() || _state.value.bulkBusy) return
+        _state.update { it.copy(bulkBusy = true) }
+        viewModelScope.launch {
+            val (ok, message) = try {
+                val res = api.revokeLensReenroll(token, LensReenrollRevokeBody(staffIds))
+                val r = res.body()
+                if (res.isSuccessful && r?.success != false) true to "Re-enroll turned off for ${r?.revoked ?: staffIds.size} staff."
+                else false to LensErrors.parse(res.code(), runCatching { res.errorBody()?.string() }.getOrNull()).message
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                false to ApiErrors.noticeFor(e, "Couldn't turn re-enroll off.").text
+            }
+            _state.update { it.copy(bulkBusy = false) }
+            onDone(ok, message)
+            if (ok) reloadQuietly()
+        }
+    }
+
     private fun loadFirstPage(debounceMs: Long, asRefresh: Boolean, silent: Boolean = false) {
         firstPageJob?.cancel()
         moreJob?.cancel()
@@ -111,6 +169,7 @@ class LensStaffViewModel : ViewModel() {
                         refreshing = false,
                         error = null,
                         generation = it.generation + 1,
+                        pendingRequestCount = page.pendingRequestCount,
                     )
                 }
             } catch (e: CancellationException) {

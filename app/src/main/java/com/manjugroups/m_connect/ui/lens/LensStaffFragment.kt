@@ -44,7 +44,9 @@ class LensStaffFragment : Fragment() {
     private val binding get() = _binding!!
     private val viewModel: LensStaffViewModel by viewModels()
     private lateinit var session: SessionManager
-    private val adapter = StaffAdapter(::openEnroll)
+    private val adapter = StaffAdapter(::onRowClick)
+    /** Managers on a server with re-enroll: Requests + Select mode. */
+    private var manageReenroll = false
     private var skeletonAnim: ObjectAnimator? = null
     private var lastGeneration = -1
 
@@ -62,7 +64,7 @@ class LensStaffFragment : Fragment() {
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
         session = SessionManager(requireContext())
-        if (!isAvailable(session)) {
+        if (!LensAccess.canSeeStaffList(requireContext(), session)) {
             // Lost the permission since the tile was shown: leave quietly.
             parentFragmentManager.popBackStack()
             return
@@ -80,6 +82,18 @@ class LensStaffFragment : Fragment() {
                 if (layoutManager.findLastVisibleItemPosition() >= adapter.itemCount - 6) viewModel.loadMore()
             }
         })
+        manageReenroll = LensAccess.canManageReenroll(requireContext(), session)
+        binding.btnLensSelect.isVisible = manageReenroll
+        binding.btnLensRequests.isVisible = manageReenroll
+        binding.btnLensSelect.setOnClickListener { setSelecting(!adapter.selecting) }
+        binding.btnLensRequests.setOnClickListener {
+            dismissSearchKeyboard()
+            parentFragmentManager.pushDetail(LensReenrollRequestsFragment())
+        }
+        binding.btnLensBulkEnable.setOnClickListener { confirmBulk(enable = true) }
+        binding.btnLensBulkOff.setOnClickListener { confirmBulk(enable = false) }
+        setFragmentResultListener(LensReenrollRequestsFragment.RESULT_KEY) { _, _ -> viewModel.reloadQuietly() }
+
         binding.lensSwipe.setOnRefreshListener { viewModel.refresh() }
         binding.btnLensRetry.setOnClickListener { viewModel.refresh() }
         binding.btnLensClearSearch.setOnClickListener { binding.etLensSearch.setText("") }
@@ -126,6 +140,13 @@ class LensStaffFragment : Fragment() {
             if (scrollTop && _binding != null) b.rvLensStaff.scrollToPosition(0)
         }
 
+        if (manageReenroll) {
+            val pending = state.pendingRequestCount ?: 0
+            b.btnLensRequests.text = if (pending > 0) getString(R.string.lens_requests_button_count, pending)
+            else getString(R.string.lens_requests_button)
+            renderBulkBar(state)
+        }
+
         val showEmpty = !state.loading && state.items.isEmpty()
         b.lensEmpty.isVisible = showEmpty
         if (showEmpty) {
@@ -135,6 +156,56 @@ class LensStaffFragment : Fragment() {
                 else -> getString(R.string.lens_empty_all)
             }
             b.btnLensRetry.isVisible = state.error != null
+        }
+    }
+
+    private fun onRowClick(item: LensStaffItem) {
+        if (adapter.selecting) {
+            val id = item.staffId ?: return
+            adapter.toggle(id)
+            renderBulkBar(viewModel.state.value)
+            return
+        }
+        openEnroll(item)
+    }
+
+    private fun setSelecting(on: Boolean) {
+        val b = _binding ?: return
+        adapter.setSelecting(on)
+        b.btnLensSelect.text = getString(if (on) R.string.lens_select_cancel else R.string.lens_select)
+        renderBulkBar(viewModel.state.value)
+    }
+
+    private fun renderBulkBar(state: LensStaffUiState) {
+        val b = _binding ?: return
+        val on = adapter.selecting
+        b.lensBulkBar.isVisible = on
+        if (!on) return
+        val n = adapter.selectedIds.size
+        b.tvLensBulkCount.text = getString(R.string.lens_bulk_selected, n)
+        b.btnLensBulkEnable.isEnabled = n > 0 && !state.bulkBusy
+        b.btnLensBulkOff.isEnabled = n > 0 && !state.bulkBusy
+    }
+
+    private fun confirmBulk(enable: Boolean) {
+        val ids = adapter.selectedIds.toList()
+        if (ids.isEmpty()) return
+        com.manjugroups.m_connect.ui.common.AppBottomSheets.showConfirm(
+            ctx = requireContext(),
+            title = getString(if (enable) R.string.lens_bulk_confirm_title else R.string.lens_bulk_off_title),
+            message = getString(if (enable) R.string.lens_bulk_confirm_body else R.string.lens_bulk_off_body, ids.size),
+            confirmLabel = getString(if (enable) R.string.lens_bulk_enable else R.string.lens_bulk_turn_off),
+            destructive = false,
+        ) {
+            val done: (Boolean, String) -> Unit = { ok, msg ->
+                if (ok) {
+                    com.manjugroups.m_connect.ui.common.Floater.success(msg)
+                    setSelecting(false)
+                } else {
+                    com.manjugroups.m_connect.ui.common.Floater.warning(msg)
+                }
+            }
+            if (enable) viewModel.bulkGrant(ids, done) else viewModel.bulkRevoke(ids, done)
         }
     }
 
@@ -193,6 +264,23 @@ class LensStaffFragment : Fragment() {
         private val onClick: (LensStaffItem) -> Unit,
     ) : ListAdapter<LensStaffItem, StaffAdapter.Holder>(Diff) {
 
+        var selecting = false
+            private set
+        val selectedIds = linkedSetOf<String>()
+
+        @android.annotation.SuppressLint("NotifyDataSetChanged")
+        fun setSelecting(on: Boolean) {
+            selecting = on
+            selectedIds.clear()
+            notifyDataSetChanged()
+        }
+
+        fun toggle(staffId: String) {
+            if (!selectedIds.add(staffId)) selectedIds.remove(staffId)
+            val index = currentList.indexOfFirst { it.staffId == staffId }
+            if (index >= 0) notifyItemChanged(index)
+        }
+
         class Holder(val b: ItemLensStaffBinding) : RecyclerView.ViewHolder(b.root)
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int) =
@@ -230,6 +318,16 @@ class LensStaffFragment : Fragment() {
             val enrollment = item.enrollment
             val samples = enrollment?.faceSamples ?: 0
             when {
+                hasCode && item.reenroll != null -> {
+                    b.tvLensStatus.text = ctx.getString(R.string.lens_badge_reenroll_on)
+                    b.tvLensStatus.setBackgroundResource(R.drawable.bg_lens_badge_warning)
+                    b.tvLensStatus.setTextColor(attrColor(b.root, R.attr.colorWarning))
+                }
+                hasCode && item.reenrollRequest?.status == "pending" -> {
+                    b.tvLensStatus.text = ctx.getString(R.string.lens_badge_reenroll_requested)
+                    b.tvLensStatus.setBackgroundResource(R.drawable.bg_lens_badge_warning)
+                    b.tvLensStatus.setTextColor(attrColor(b.root, R.attr.colorWarning))
+                }
                 !hasCode -> {
                     b.tvLensStatus.text = ctx.getString(R.string.lens_no_code)
                     b.tvLensStatus.setBackgroundResource(R.drawable.bg_lens_badge_warning)
@@ -260,8 +358,12 @@ class LensStaffFragment : Fragment() {
                 }
             }
             b.root.alpha = if (hasCode) 1f else 0.6f
-            b.ivLensChevron.isVisible = hasCode
-            b.root.setOnClickListener { onClick(item) }
+            val id = item.staffId
+            // Select mode: tick staff with an employee code (others can't be enrolled).
+            b.cbLensStaffSelect.isVisible = selecting && hasCode
+            b.cbLensStaffSelect.isChecked = id != null && id in selectedIds
+            b.ivLensChevron.isVisible = hasCode && !selecting
+            b.root.setOnClickListener { if (!selecting || hasCode) onClick(item) }
         }
 
         override fun onViewRecycled(holder: Holder) {
@@ -287,15 +389,12 @@ class LensStaffFragment : Fragment() {
     }
 
     companion object {
-        const val PERMISSION = "lens.enroll"
-
         /**
-         * Super admins and anyone explicitly granted `lens.enroll`. Deliberately
-         * not hasPermission(): that also passes the blanket isAdmin flag, which
-         * many non-admin roles carry (see SessionManager.canViewFleetMyTrips).
+         * The staff directory: managers (super admin / lens.reenroll), plus
+         * legacy lens.enroll holders until the server has self-enrollment.
+         * See [LensAccess]; never the blanket isAdmin flag.
          */
-        fun isAvailable(session: SessionManager): Boolean =
-            (session.role ?: "").trim().equals("super-admin", ignoreCase = true) ||
-                session.iamPermissions.contains(PERMISSION)
+        fun isAvailable(context: android.content.Context, session: SessionManager): Boolean =
+            LensAccess.canSeeStaffList(context, session)
     }
 }

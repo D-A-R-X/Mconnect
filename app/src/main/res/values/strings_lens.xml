@@ -76,4 +76,47 @@
         <item quantity="one">%d photo</item>
         <item quantity="other">%d photos</item>
     </plurals>
+    <!-- Lens self-enrollment + re-enroll (docs/lens-self-enrollment-web-api.md) -->
+    <string name="lens_select">Select</string>
+    <string name="lens_select_cancel">Cancel</string>
+    <string name="lens_reenroll_marker">Re-enroll</string>
+    <string name="lens_self_title">My face enrollment</string>
+    <string name="lens_self_enroll">Enroll my face</string>
+    <string name="lens_self_reenroll_all">Re-enroll all photos</string>
+    <string name="lens_self_request">Request re-enroll</string>
+    <string name="lens_self_cancel_request">Cancel request</string>
+    <string name="lens_self_status_none">Your face is not enrolled yet. It takes about a minute.</string>
+    <string name="lens_banner_grant_all">Re-enroll enabled by %1$s: record the head turn again. Your new photos replace the old ones.</string>
+    <string name="lens_banner_grant_some">Re-enroll enabled by %1$s for: %2$s. Retake the marked photos.</string>
+    <string name="lens_banner_request_pending">Re-enroll requested (%1$s). Waiting for an admin.</string>
+    <string name="lens_banner_request_rejected">Your re-enroll request was declined by %1$s.</string>
+    <string name="lens_banner_request_rejected_note">Your re-enroll request was declined by %1$s: %2$s</string>
+    <string name="lens_banner_staff_grant">Re-enroll is on (%1$s), enabled by %2$s.</string>
+    <string name="lens_banner_staff_request">Re-enroll requested (%1$s)%2$s</string>
+    <string name="lens_enable_selected">Enable re-enroll for %d photos</string>
+    <string name="lens_enable_selected_one">Enable re-enroll for 1 photo</string>
+    <string name="lens_enable_all">Enable re-enroll (all photos)</string>
+    <string name="lens_turn_off">Turn off re-enroll</string>
+    <string name="lens_admin_label">an admin</string>
+    <string name="lens_request_title">Request re-enroll</string>
+    <string name="lens_request_all">All photos</string>
+    <string name="lens_request_some">Only these photos</string>
+    <string name="lens_request_reason_hint">Reason (optional)</string>
+    <string name="lens_request_send">Send request</string>
+    <string name="lens_requests_title">Re-enroll requests</string>
+    <string name="lens_requests_button">Requests</string>
+    <string name="lens_requests_button_count">Requests (%d)</string>
+    <string name="lens_requests_empty">No re-enroll requests waiting.</string>
+    <string name="lens_approve">Approve</string>
+    <string name="lens_reject">Reject</string>
+    <string name="lens_reject_note_hint">Note for the staff member (optional)</string>
+    <string name="lens_badge_reenroll_on">Re-enroll on</string>
+    <string name="lens_badge_reenroll_requested">Re-enroll requested</string>
+    <string name="lens_bulk_selected">%d selected</string>
+    <string name="lens_bulk_enable">Enable re-enroll (all photos)</string>
+    <string name="lens_bulk_turn_off">Turn off re-enroll</string>
+    <string name="lens_bulk_confirm_title">Enable re-enroll?</string>
+    <string name="lens_bulk_confirm_body">%d staff will be asked to record their head turn again. Their new photos replace the old ones.</string>
+    <string name="lens_bulk_off_title">Turn off re-enroll?</string>
+    <string name="lens_bulk_off_body">Re-enroll will be turned off for %d staff.</string>
 </resources>

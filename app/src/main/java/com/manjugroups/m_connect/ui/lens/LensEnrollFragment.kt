@@ -126,7 +126,7 @@ class LensEnrollFragment : Fragment() {
             as? android.view.inputmethod.InputMethodManager)
             ?.hideSoftInputFromWindow(view.windowToken ?: requireActivity().window.decorView.windowToken, 0)
         session = SessionManager(requireContext())
-        if (!dryRun && (!LensStaffFragment.isAvailable(session) || staffId.isBlank())) {
+        if (!dryRun && !LensAccess.canOpenStaff(requireContext(), session, staffId)) {
             parentFragmentManager.popBackStack()
             return
         }
@@ -537,6 +537,11 @@ class LensEnrollFragment : Fragment() {
             enrolled = true
             // The screen behind refreshes even if the person closes now.
             setFragmentResult(resultKey, Bundle().apply { putString(ARG_STAFF_ID, staffId) })
+            // Own photos changed: the pinned Home task / self screen re-read
+            // /api/lens/me now instead of after the usual throttle.
+            if (staffId == session.staffId) {
+                LensMeStore.refresh(requireContext(), session.bearerToken, session.staffId, force = true)
+            }
         }
     }
 

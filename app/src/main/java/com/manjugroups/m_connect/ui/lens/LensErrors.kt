@@ -43,6 +43,10 @@ object LensErrors {
         "LENS_NOT_DEPLOYED" -> NOT_DEPLOYED_MESSAGE
         "LENS_REJECTED" -> "Lens rejected the request. Contact admin."
         "LENS_NOT_READY" -> "The face service is starting up. Try again in a few seconds."
+        // Self-enrollment / re-enroll (docs/lens-self-enrollment-web-api.md).
+        "REENROLL_PENDING" -> "A re-enroll request is already waiting for an admin."
+        "REENROLL_OPEN" -> "Re-enroll is already enabled. Retake your photos from My face enrollment."
+        "NOT_ENABLED" -> "Re-enroll isn't enabled for you. Request it from your admin."
         else -> "Enrollment failed. Try again."
     }
 
