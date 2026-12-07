@@ -1,5 +1,6 @@
 package com.manjugroups.m_connect.ui.home
 
+import com.manjugroups.m_connect.network.BookingGmTemplateRule
 import com.manjugroups.m_connect.network.BookingOriginalStaffSeeds
 import com.manjugroups.m_connect.network.BookingVisitSource
 import com.manjugroups.m_connect.network.StaffData
@@ -273,8 +274,20 @@ internal object BookingSourceRules {
     fun resolveOriginalStaffDefaults(
         staffList: List<StaffData>,
         seeds: BookingOriginalStaffSeeds,
+        gmTemplateRule: BookingGmTemplateRule? = null,
     ): Map<OriginalStaffRole, String> {
         val staffById = staffList.filter { !it.id.isNullOrBlank() }.associateBy { it.id!! }
+        // With the rule (web parity) the chain's GM is the first person on the
+        // GM template; AVP-template staff are offered in the GM picker but are
+        // never auto-filled as GM. Without it (not loaded), the old
+        // designation match is kept.
+        val gmKindOf = gmTemplateRule?.let(::gmTemplateKindMatcher)
+        fun matchesChainRole(staff: StaffData, role: OriginalStaffRole): Boolean =
+            if (role == OriginalStaffRole.GM && gmKindOf != null) {
+                gmKindOf(staff) == GM_TEMPLATE_KIND_GM
+            } else {
+                matchesOriginalStaffRole(staff, role)
+            }
         fun seed(value: String?) = value?.takeIf { it.isNotBlank() }
         val telecallerSeed = seed(seeds.telecaller)?.let { staffById[it] }
         val defaults = mutableMapOf<OriginalStaffRole, String>()
@@ -303,7 +316,7 @@ internal object BookingSourceRules {
                 seen += cursor
                 val staff = staffById[cursor] ?: break
                 for (role in chainOrder) {
-                    if (role !in defaults && matchesOriginalStaffRole(staff, role)) {
+                    if (role !in defaults && matchesChainRole(staff, role)) {
                         defaults[role] = cursor
                     }
                 }
@@ -312,5 +325,56 @@ internal object BookingSourceRules {
             }
         }
         return defaults
+    }
+
+    const val GM_TEMPLATE_KIND_GM = "gm"
+
+    // Same normalisation as the web normalizeIamLookupText.
+    private fun normalizeIamLookupText(value: String?): String =
+        value.orEmpty().lowercase(Locale.US).trim().replace(Regex("""\s+"""), " ")
+
+    /**
+     * Web createBookingGmTemplateMatcher: which booking GM template ("gm" or
+     * "avp"), if any, a staff member effectively has. The template set on the
+     * staff row wins; otherwise their designation's template (the one for their
+     * department when the designation exists in several).
+     */
+    fun gmTemplateKindMatcher(rule: BookingGmTemplateRule): (StaffData) -> String? {
+        val kindByTemplateId = rule.templates.orEmpty()
+            .mapNotNull { template -> template.id?.let { id -> id to template.kind } }
+            .toMap()
+        val designationByName = rule.designations.orEmpty()
+            .filter { it.name != null }
+            .associateBy { it.name!! }
+        return { staff ->
+            val templateId = staff.iamTemplateId
+            if (templateId != null) {
+                kindByTemplateId[templateId]
+            } else {
+                val designation = designationByName[normalizeIamLookupText(staff.designation)]
+                if (designation == null) {
+                    null
+                } else {
+                    val department = normalizeIamLookupText(staff.department)
+                    val match = department.takeIf { it.isNotEmpty() }?.let { dept ->
+                        designation.departments.orEmpty().firstOrNull { it.department == dept }
+                    }
+                    if (match != null) match.kind else designation.kind
+                }
+            }
+        }
+    }
+
+    /**
+     * Web buildOriginalStaffSelectItems("gm"): the General Manager picker lists
+     * staff on the GM or AVP IAM template, by name. Without the rule (it could
+     * not be loaded) every staff member is listed, as before.
+     */
+    fun gmPickerStaff(staff: List<StaffData>, rule: BookingGmTemplateRule?): List<StaffData> {
+        if (rule == null) return staff
+        val kindOf = gmTemplateKindMatcher(rule)
+        return staff
+            .filter { (it.status.isNullOrEmpty() || it.status == "active") && kindOf(it) != null }
+            .sortedBy { (it.name ?: it.id.orEmpty()).lowercase(Locale.US) }
     }
 }

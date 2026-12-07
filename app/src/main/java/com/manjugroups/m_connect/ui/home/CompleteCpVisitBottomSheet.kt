@@ -851,6 +851,9 @@ class CompleteCpVisitBottomSheet : BottomSheetDialogFragment() {
     private var bookingUnitCacheProjectId: String? = null
     private var bookingUnitCache: List<InventoryUnit> = emptyList()
     private var bookingStaffCache: List<StaffData> = emptyList()
+    // GM / AVP IAM template rule for the booking General Manager picker and
+    // the GM auto-fill (web parity). Null result = old behaviour.
+    private val bookingGmRuleLoader by lazy { BookingGmTemplateRuleLoader(api) { session.bearerToken } }
 
     // "Edit" pill on the Client form header. Visible only after a
     // phone lookup actually returns a matching lead and the form is
@@ -4056,8 +4059,13 @@ class CompleteCpVisitBottomSheet : BottomSheetDialogFragment() {
     /** Seeds the Original Staff from the visit, then fills empty slots up the
      *  reporting chain. A slot the user picked by hand is never replaced. */
     private fun applyOriginalStaffDefaults(seeds: com.manjugroups.m_connect.network.BookingOriginalStaffSeeds) {
-        withBookingStaffCache { staff ->
-            val defaults = BookingSourceRules.resolveOriginalStaffDefaults(staff, seeds)
+        // The GM template rule loads at the same time as the staff list.
+        val scope = viewLifecycleOwner.lifecycleScope
+        val gmRule = bookingGmRuleLoader.load(scope)
+        withBookingStaffCache { staff -> scope.launch {
+            val rule = gmRule.await()
+            if (!isAdded) return@launch
+            val defaults = BookingSourceRules.resolveOriginalStaffDefaults(staff, seeds, rule)
             val staffById = staff.filter { it.id != null }.associateBy { it.id!! }
             for ((role, incoming) in defaults) {
                 val current = originalStaff(role)?.id.orEmpty()
@@ -4080,7 +4088,7 @@ class CompleteCpVisitBottomSheet : BottomSheetDialogFragment() {
                 )
                 setOriginalStaff(role, picked, manual = false)
             }
-        }
+        } }
     }
 
     private fun withBookingStaffCache(block: (List<StaffData>) -> Unit) {
@@ -5585,26 +5593,38 @@ class CompleteCpVisitBottomSheet : BottomSheetDialogFragment() {
         roleKey: String,
         onPicked: (StaffData) -> Unit,
     ) {
-        if (bookingStaffCache.isNotEmpty()) {
-            showBookingStaffPicker(title, filterBookingStaff(roleKey, bookingStaffCache), onPicked)
+        val isGm = roleKey == "gm"
+        if (bookingStaffCache.isNotEmpty() && (!isGm || bookingGmRuleLoader.cached != null)) {
+            showBookingStaffPicker(title, filterBookingStaff(roleKey, bookingStaffCache, bookingGmRuleLoader.cached), onPicked)
             return
         }
-        viewLifecycleOwner.lifecycleScope.launch {
+        val scope = viewLifecycleOwner.lifecycleScope
+        // Only the GM picker needs the rule; it loads alongside the staff list.
+        val gmRule = if (isGm) bookingGmRuleLoader.load(scope) else null
+        scope.launch {
             try {
-                val resp = api.getStaff(session.bearerToken, status = "active")
-                bookingStaffCache = resp.staff
-                showBookingStaffPicker(title, filterBookingStaff(roleKey, resp.staff), onPicked)
+                if (bookingStaffCache.isEmpty()) {
+                    val resp = api.getStaff(session.bearerToken, status = "active")
+                    bookingStaffCache = resp.staff
+                }
+                val rule = gmRule?.await()
+                showBookingStaffPicker(title, filterBookingStaff(roleKey, bookingStaffCache, rule), onPicked)
             } catch (e: Exception) {
                 showError(e.message ?: "Failed to load staff")
             }
         }
     }
 
-    @Suppress("UNUSED_PARAMETER")
-    private fun filterBookingStaff(roleKey: String, items: List<StaffData>): List<StaffData> {
-        // Show ALL active staff in the booking role pickers (BDO / AVP / GM /
-        // Senior Manager), not only designation-matching staff — same as the SV
-        // role pickers. The assigner picks any staff regardless of designation.
+    private fun filterBookingStaff(
+        roleKey: String,
+        items: List<StaffData>,
+        gmTemplateRule: com.manjugroups.m_connect.network.BookingGmTemplateRule?,
+    ): List<StaffData> {
+        // General Manager: only staff on the GM or AVP IAM template, like the
+        // web (all staff if the rule could not be loaded). The other booking
+        // role pickers (BDO / AVP / Senior Manager / Telecaller) still show ALL
+        // active staff, same as the SV role pickers.
+        if (roleKey == "gm") return BookingSourceRules.gmPickerStaff(items, gmTemplateRule)
         return items
     }
 

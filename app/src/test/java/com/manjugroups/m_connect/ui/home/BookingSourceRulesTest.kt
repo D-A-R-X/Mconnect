@@ -1,5 +1,9 @@
 package com.manjugroups.m_connect.ui.home
 
+import com.manjugroups.m_connect.network.BookingGmTemplate
+import com.manjugroups.m_connect.network.BookingGmTemplateDepartment
+import com.manjugroups.m_connect.network.BookingGmTemplateDesignation
+import com.manjugroups.m_connect.network.BookingGmTemplateRule
 import com.manjugroups.m_connect.network.BookingOriginalStaffSeeds
 import com.manjugroups.m_connect.network.BookingVisitSource
 import com.manjugroups.m_connect.network.StaffData
@@ -303,5 +307,99 @@ class BookingSourceRulesTest {
                 OriginalStaffRole.TELECALLER,
             ),
         )
+    }
+
+    // ── General Manager picker by IAM template (web #2919) ─────────────────
+
+    // GM template "t-gm", AVP template "t-avp". "General Manager" and "AVP"
+    // designations carry those templates; "Manager" is GM only in Sales.
+    private val gmRule = BookingGmTemplateRule(
+        templates = listOf(BookingGmTemplate("t-gm", "gm"), BookingGmTemplate("t-avp", "avp")),
+        designations = listOf(
+            BookingGmTemplateDesignation("avp", "avp", emptyList()),
+            BookingGmTemplateDesignation("general manager", "gm", emptyList()),
+            BookingGmTemplateDesignation(
+                "manager",
+                null,
+                listOf(
+                    BookingGmTemplateDepartment("sales & marketing", "gm"),
+                    BookingGmTemplateDepartment("finance", null),
+                ),
+            ),
+        ),
+    )
+
+    private fun templated(
+        id: String,
+        designation: String,
+        template: String? = null,
+        department: String = "Sales & Marketing",
+        reportingTo: String? = null,
+        status: String? = "active",
+    ) = staff(id, designation, department, reportingTo).copy(iamTemplateId = template, status = status)
+
+    @Test
+    fun gmTemplateKindComesFromTheStaffTemplateThenTheDesignation() {
+        val kindOf = BookingSourceRules.gmTemplateKindMatcher(gmRule)
+        assertEquals("gm", kindOf(templated("a", "Anything", template = "t-gm")))
+        assertEquals("avp", kindOf(templated("b", "Anything", template = "t-avp")))
+        // A template on the staff row wins over a GM designation.
+        assertNull(kindOf(templated("c", "General Manager", template = "t-other")))
+        // No template on the row: the designation's template, any spacing/case.
+        assertEquals("gm", kindOf(templated("d", "  general   MANAGER ")))
+        assertEquals("avp", kindOf(templated("e", "AVP")))
+        // Same designation name, per department.
+        assertEquals("gm", kindOf(templated("f", "Manager")))
+        assertNull(kindOf(templated("g", "Manager", department = "Finance")))
+        assertNull(kindOf(templated("h", "Telecaller")))
+    }
+
+    @Test
+    fun gmPickerListsOnlyGmAndAvpTemplateStaffByName() {
+        val roster = listOf(
+            templated("z", "Telecaller").copy(name = "Zara"),
+            templated("y", "AVP").copy(name = "Yusuf"),
+            templated("x", "Anything", template = "t-gm").copy(name = "Arun"),
+            templated("w", "General Manager", template = "t-other").copy(name = "Wasim"),
+            templated("v", "General Manager", status = "inactive").copy(name = "Vel"),
+            templated("u", "General Manager", status = null).copy(name = "Usha"),
+        )
+        assertEquals(
+            listOf("Arun", "Usha", "Yusuf"),
+            BookingSourceRules.gmPickerStaff(roster, gmRule).map { it.name },
+        )
+    }
+
+    @Test
+    fun gmPickerShowsEveryoneWhenTheRuleIsMissing() {
+        val roster = listOf(templated("z", "Telecaller"), templated("y", "AVP"))
+        assertEquals(roster, BookingSourceRules.gmPickerStaff(roster, null))
+    }
+
+    @Test
+    fun withTheRuleTheChainFillsTheGmFromTheGmTemplateOnly() {
+        val roster = listOf(
+            templated("bdo1", "Business Development Executive", reportingTo = "gmTitle"),
+            // GM by designation but on another template: skipped.
+            templated("gmTitle", "General Manager", template = "t-other", reportingTo = "avpT"),
+            // AVP template: offered in the picker, never auto-filled as GM.
+            templated("avpT", "AVP - Sales", template = "t-avp", reportingTo = "gmT"),
+            templated("gmT", "Head", template = "t-gm"),
+        )
+        val withRule = BookingSourceRules.resolveOriginalStaffDefaults(
+            roster,
+            BookingOriginalStaffSeeds(bdo = "bdo1"),
+            gmRule,
+        )
+        assertEquals("gmT", withRule[OriginalStaffRole.GM])
+        assertEquals("avpT", withRule[OriginalStaffRole.AVP])
+        assertEquals("bdo1", withRule[OriginalStaffRole.BDO])
+
+        // Without the rule the old designation match is kept.
+        val withoutRule = BookingSourceRules.resolveOriginalStaffDefaults(
+            roster,
+            BookingOriginalStaffSeeds(bdo = "bdo1"),
+        )
+        assertEquals("gmTitle", withoutRule[OriginalStaffRole.GM])
     }
 }
