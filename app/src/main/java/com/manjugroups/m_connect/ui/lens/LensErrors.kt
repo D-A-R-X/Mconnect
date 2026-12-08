@@ -14,6 +14,10 @@ object LensErrors {
 
     data class Outcome(val code: String, val message: String, val action: Action, val failed: List<FailedPhoto>)
 
+    /** Our sentence plus Lens's own words when the server passes them along. */
+    fun withReason(message: String, reason: String?): String =
+        if (reason.isNullOrBlank()) message else "$message (Lens: ${reason.trim()})"
+
     /**
      * Lens was down or not configured, but the server kept the photos on the
      * staff profile ("Photos saved…"): not a failure for the person enrolling.
@@ -106,7 +110,7 @@ object LensErrors {
             FailedPhoto(
                 pose = LensPose.fromKey(s("pose")),
                 code = c,
-                message = s("message")?.takeIf { it.isNotBlank() } ?: photoMessageFor(c),
+                message = withReason(s("message")?.takeIf { it.isNotBlank() } ?: photoMessageFor(c), s("reason")),
             )
         }.orEmpty()
         return Outcome(code, message, actionFor(httpStatus, code), failed)

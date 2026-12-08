@@ -91,6 +91,9 @@ class MainActivity : AppCompatActivity() {
     private var inAppUpdateManager: InAppUpdateManager? = null
     /** Full-screen mandatory update page, laid over the whole window. */
     private var updatePage: View? = null
+    /** Full-screen Lens face-enrollment gate, laid over the whole window. */
+    var lensGateHost: com.manjugroups.m_connect.ui.lens.LensGateHost? = null
+        private set
     private val updatePageBackBlocker = object : androidx.activity.OnBackPressedCallback(false) {
         // While an update is required, Back does nothing: there is no way
         // past the page except updating.
@@ -326,6 +329,10 @@ class MainActivity : AppCompatActivity() {
             }
         }
         onBackPressedDispatcher.addCallback(this, updatePageBackBlocker)
+        // Lens: nobody uses Mconnect until their face is enrolled (and again only
+        // when an admin enables re-enroll). Added after the update page so Back
+        // handling and z-order stay: update page first, then this gate.
+        lensGateHost = com.manjugroups.m_connect.ui.lens.LensGateHost(this).also { it.start() }
         inAppUpdateManager = InAppUpdateManager(
             activity = this,
             api = api,
@@ -1255,6 +1262,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        lensGateHost?.refresh()
         restoreWindowLayoutAfterResume()
         // Re-derive chrome from the authoritative back-stack state on every
         // resume. After an activity recreation (system theme switch, process

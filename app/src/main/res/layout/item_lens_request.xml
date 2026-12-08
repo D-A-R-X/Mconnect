@@ -50,6 +50,33 @@
         android:textSize="13sp"
         android:visibility="gone" />
 
+    <!-- The person's saved photos; the ones they want to redo have a warning outline. -->
+    <HorizontalScrollView
+        android:id="@+id/lensReqPhotoScroll"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="10dp"
+        android:scrollbars="none"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:id="@+id/lensReqPhotoRow"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal" />
+    </HorizontalScrollView>
+
+    <TextView
+        android:id="@+id/tvLensReqNoPhotos"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:fontFamily="@font/inter_regular"
+        android:text="@string/lens_req_no_photos"
+        android:textColor="?attr/colorForegroundMuted"
+        android:textSize="12sp"
+        android:visibility="gone" />
+
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"

@@ -112,6 +112,17 @@ class LensSelfRulesTest {
     }
 
     @Test
+    fun requestHighlightsTheRightPhotos() {
+        assertEquals(LensPose.entries.toSet(), LensSelfRules.highlightedPoses(true, listOf("straight")))
+        assertEquals(
+            setOf(LensPose.STRAIGHT, LensPose.MORE_LEFT),
+            LensSelfRules.highlightedPoses(false, listOf("straight", "more_left", "bogus")),
+        )
+        assertTrue(LensSelfRules.highlightedPoses(false, emptyList()).isEmpty())
+        assertTrue(LensSelfRules.highlightedPoses(null, null).isEmpty())
+    }
+
+    @Test
     fun scopeAndHomeCard() {
         assertEquals("All photos", LensSelfRules.scopeLabel(true, listOf("straight")))
         assertEquals("Straight, Slight left", LensSelfRules.scopeLabel(false, listOf("straight", "slight_left")))

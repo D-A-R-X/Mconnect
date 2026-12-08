@@ -472,7 +472,7 @@ class LensEnrollFragment : Fragment() {
         val savedPending = failed != null && LensErrors.savedForLater(failed.outcome)
         val single = state.single
 
-        renderPoseGrid(state, locked = uploading || succeeded || savedPending)
+        renderPoseGrid(state, locked = uploading || succeeded || savedPending, succeeded = succeeded)
 
         // No switch: "Retake all" is the replace (decided on the saved photos
         // screen); here it's only a note. Other enrolls add to what's there.
@@ -505,9 +505,15 @@ class LensEnrollFragment : Fragment() {
                         getString(R.string.lens_result_success_body, added, staffName.ifBlank { "This staff member" }, total),
                     )
                 } else {
+                    // Which required angles Lens refused, and why.
+                    val refused = viewModel.state.value.failedByPose
+                        .filterKeys { it.required }
+                        .entries.joinToString("\n") { (pose, why) -> "• ${pose.label}: $why" }
                     showResult(
                         getString(R.string.lens_result_retake_title), R.attr.colorWarning,
-                        getString(R.string.lens_result_retake_body, added),
+                        getString(R.string.lens_result_retake_body, added) +
+                            (if (refused.isNotEmpty()) "\n\n$refused" else "") +
+                            "\n\n" + getString(R.string.lens_result_retake_tip),
                     )
                 }
             }
@@ -515,18 +521,29 @@ class LensEnrollFragment : Fragment() {
                 getString(R.string.lens_result_saved_title), R.attr.colorWarning,
                 getString(R.string.lens_result_saved_body, staffName.ifBlank { "this staff member" }),
             )
+            // One extra photo refused: that is not "Not enrolled". Say so plainly.
+            failed != null && single != null && failed.outcome.action != LensErrors.Action.RETRY &&
+                failed.outcome.action != LensErrors.Action.CONTACT_ADMIN -> showResult(
+                getString(R.string.lens_result_single_failed_title), R.attr.colorWarning,
+                getString(
+                    if (single.required) R.string.lens_result_single_failed_body_required
+                    else R.string.lens_result_single_failed_body_optional,
+                ),
+            )
             failed != null -> showResult(getString(R.string.lens_result_failed_title), R.attr.colorError, failed.outcome.message)
             else -> b.lensResultCard.isVisible = false
         }
 
         b.lensUploadProgress.isVisible = uploading
-        b.btnLensRecordAgain.isVisible = !uploading && !succeeded && !savedPending
+        b.btnLensRecordAgain.isVisible = !uploading && !succeeded && !savedPending && done == null
         b.btnLensUpload.isEnabled = !uploading && (succeeded || savedPending || state.requiredDone)
         b.btnLensUpload.text = when {
             uploading -> getString(R.string.lens_uploading)
             succeeded || savedPending -> getString(R.string.lens_done)
             failed?.outcome?.action == LensErrors.Action.RETRY -> getString(R.string.lens_retry)
             failed?.outcome?.action == LensErrors.Action.CONTACT_ADMIN -> getString(R.string.lens_done)
+            // Lens kept fewer than 3 photos: the button says what it does.
+            done != null && single == null -> getString(R.string.lens_record_again)
             dryRun -> "Save ${state.photos.size} test photos"
             single != null -> getString(R.string.lens_retake_upload)
             !state.requiredDone -> getString(R.string.lens_upload_needs_required)
@@ -558,7 +575,7 @@ class LensEnrollFragment : Fragment() {
         }
     }
 
-    private fun renderPoseGrid(state: LensEnrollUiState, locked: Boolean) {
+    private fun renderPoseGrid(state: LensEnrollUiState, locked: Boolean, succeeded: Boolean = false) {
         val b = _binding ?: return
         val grid = b.lensPoseGrid
         val poses = gridPoses(state)
@@ -581,16 +598,20 @@ class LensEnrollFragment : Fragment() {
             val photo = state.photos[pose]
             item.tvLensPoseLabel.text = if (pose.required) pose.label else "${pose.label} · ${getString(R.string.lens_optional)}"
             val failure = state.failedByPose[pose]
+            // The 3 required angles went through: a refused OPTIONAL side view is
+            // just "not used", not an error.
+            val quietFailure = failure != null && succeeded && !pose.required
             item.tvLensPoseStatus.text = when {
+                quietFailure -> getString(R.string.lens_not_used_optional, failure)
                 failure != null -> failure
                 photo != null -> qualityLine(photo)
                 pose in state.skipped -> getString(R.string.lens_optional)
                 else -> getString(R.string.lens_pose_missing)
             }
             item.tvLensPoseStatus.setTextColor(
-                attrColor(if (failure != null) R.attr.colorError else R.attr.colorForegroundSecondary),
+                attrColor(if (failure != null && !quietFailure) R.attr.colorError else R.attr.colorForegroundSecondary),
             )
-            item.ivLensPoseOk.isVisible = photo != null && failure == null
+            item.ivLensPoseOk.isVisible = photo != null && (failure == null || quietFailure)
             item.tvLensPoseEmpty.isVisible = photo == null
             item.btnLensPoseRetake.isEnabled = !locked
             item.btnLensPoseRetake.text = if (photo == null) getString(R.string.lens_capture_pose) else getString(R.string.lens_retake)

@@ -119,4 +119,19 @@
     <string name="lens_bulk_confirm_body">%d staff will be asked to record their head turn again. Their new photos replace the old ones.</string>
     <string name="lens_bulk_off_title">Turn off re-enroll?</string>
     <string name="lens_bulk_off_body">Re-enroll will be turned off for %d staff.</string>
+    <!-- Lens enrollment gate (full screen over the app) -->
+    <string name="lens_gate_title_enroll">Enroll your face to continue</string>
+    <string name="lens_gate_title_reenroll">Re-enroll your face</string>
+    <string name="lens_gate_body_enroll">Before you can use Mconnect, record a short head turn so the office cameras can recognise you. It takes about a minute and you only do it once.</string>
+    <string name="lens_gate_body_reenroll_all">Your admin asked you to record your face again. You can use Mconnect again as soon as it is done.</string>
+    <string name="lens_gate_body_reenroll_some">Your admin asked you to retake these photos: %1$s. You can use Mconnect again as soon as it is done.</string>
+    <string name="lens_gate_checking">Checking with the server…</string>
+    <string name="lens_gate_check_again">Still waiting for the server. Check your connection, then reopen this screen.</string>
+    <string name="lens_gate_hint">Can’t finish? Ask your admin to enroll you from Apps &gt; HR &gt; Lens.</string>
+    <string name="lens_result_retake_tip">Tap Record again. Face the camera in good light and keep other people out of the frame.</string>
+    <string name="lens_not_used_optional">Not used (optional): %1$s</string>
+    <string name="lens_req_no_photos">No saved photos</string>
+    <string name="lens_result_single_failed_title">This photo could not be used</string>
+    <string name="lens_result_single_failed_body_optional">Lens could not use this side view (the head is turned too far or the face is not clear). It is optional, so your enrollment is not affected. Close this screen, or try again facing the camera.</string>
+    <string name="lens_result_single_failed_body_required">Lens could not use this photo. Face the camera in good light, keep other people out of the frame and take it again.</string>
 </resources>

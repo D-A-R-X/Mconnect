@@ -1832,6 +1832,8 @@ data class LensFailedPhoto(
     val pose: String? = null,
     val code: String? = null,
     val message: String? = null,
+    /** Lens's own refusal text (additive field, newer servers only). */
+    val reason: String? = null,
 )
 
 /** GET /api/lens/me. Every field optional so a partial server reply still parses. */

@@ -92,6 +92,10 @@ object LensSelfRules {
     /** The reason as sent: trimmed, blank → null. */
     fun cleanReason(reason: String?): String? = reason?.trim()?.takeIf { it.isNotEmpty() }?.take(REASON_MAX)
 
+    /** Poses a request asks to redo: every pose for "all photos", else exactly the listed ones. */
+    fun highlightedPoses(all: Boolean?, poses: List<String>?): Set<LensPose> =
+        if (all == true) LensPose.entries.toSet() else poses.orEmpty().mapNotNull { LensPose.fromKey(it) }.toSet()
+
     /** "All photos" or "Straight, Slight left". */
     fun scopeLabel(all: Boolean?, poses: List<String>?): String {
         if (all == true) return "All photos"

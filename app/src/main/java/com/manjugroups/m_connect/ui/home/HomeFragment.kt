@@ -111,8 +111,6 @@ class HomeFragment : Fragment() {
         super.onViewCreated(view, savedInstanceState)
         session = SessionManager(requireContext())
         wireClockInForTripAutoStart()
-        // Pinned Lens face-enrollment task (hidden until the server asks for it).
-        com.manjugroups.m_connect.ui.lens.LensEnrollTaskCard.attach(this, binding.lensEnrollTaskSlot)
 
         binding.homeHeader.setup(this, refreshProfile = false, onDesignationChanged = {
             setupRoleAdaptiveView()
@@ -554,7 +552,6 @@ class HomeFragment : Fragment() {
     override fun onResume() {
         super.onResume()
         loadFleetDispatch()
-        com.manjugroups.m_connect.ui.lens.LensEnrollTaskCard.refresh(this)
         // Clear any pull-refresh spinner left spinning from before (e.g. the
         // user opened Notifications mid-refresh and came back to a stuck loader).
         _binding?.homeRefresh?.dismissRefresh()

@@ -1,7 +1,9 @@
 package com.manjugroups.m_connect.ui.lens
 
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Matrix
+import android.graphics.Paint
 import android.graphics.Rect
 import android.os.SystemClock
 import androidx.annotation.OptIn
@@ -76,7 +78,7 @@ class LensCaptureEngine(
     )
 
     /** A still frame plus the face box in its (upright) pixels, for the head crop. */
-    private class Frame(val bitmap: Bitmap, val face: Rect, val yaw: Float) {
+    private class Frame(val bitmap: Bitmap, val face: Rect, val yaw: Float, val others: List<Rect> = emptyList()) {
         val faceWidth: Int get() = face.width()
     }
 
@@ -150,8 +152,9 @@ class LensCaptureEngine(
             smoothYaw = if (raw.faceCount != 1) null else smoothYaw?.let { it * 0.5f + raw.yaw * 0.5f } ?: raw.yaw
             val sample = if (raw.faceCount == 1) raw.copy(yaw = smoothYaw ?: raw.yaw) else raw
             val geometry = LensCapturePolicy.geometryHint(sample)
-            val pose = if (geometry == null) LensCapturePolicy.poseFor(sample.yaw) else null
             val wanted = pending
+            val askedNow = LensPose.guidedOrder.firstOrNull { it in wanted }
+            val pose = if (geometry == null) LensCapturePolicy.poseFor(sample.yaw, askedNow) else null
 
             // Only the pose being asked for (guided order) can capture, and only
             // from a head angle clearly different from the photos already taken.
@@ -171,7 +174,9 @@ class LensCaptureEngine(
                 } else {
                     val since = goodSince.getOrPut(pose) { now }
                     val relaxed = now - since > RELAX_AFTER_MS
-                    val face = faces.first()
+                    val choice = chooseFaces(faces)
+                    val face = faces[choice?.main ?: 0]
+                    val others = choice?.ignored.orEmpty().map { Rect(faces[it].boundingBox) }
                     val bitmap = uprightBitmap(image, rotation)
                     if (bitmap != null) {
                         val stats = pixelStats(bitmap, face.boundingBox)
@@ -179,7 +184,7 @@ class LensCaptureEngine(
                         hint = LensCapturePolicy.pixelHint(pose, stats, relaxed)
                         if (hint == null) {
                             val score = LensCapturePolicy.score(pose, sample, stats)
-                            selector.offer(pose, score, now, Frame(bitmap, Rect(face.boundingBox), sample.yaw))
+                            selector.offer(pose, score, now, Frame(bitmap, Rect(face.boundingBox), sample.yaw, others))
                         }
                     }
                 }
@@ -237,11 +242,21 @@ class LensCaptureEngine(
         }
     }
 
+    private fun chooseFaces(faces: List<Face>): LensFaceChoice.Choice? = LensFaceChoice.choose(
+        faces.map { f ->
+            val b = f.boundingBox
+            LensFaceChoice.FaceBox(b.left, b.top, b.width(), b.height())
+        },
+    )
+
     private fun toSample(faces: List<Face>, w: Int, h: Int, now: Long): LensFaceSample {
-        val face = faces.firstOrNull()
-        if (face == null || faces.size != 1) {
+        // The person enrolling is the largest face; faces far behind them (much
+        // smaller) are ignored, a person standing next to them still blocks.
+        val choice = chooseFaces(faces)
+        val face = choice?.let { faces[it.main] }
+        if (face == null || choice.effectiveCount != 1) {
             return LensFaceSample(
-                faceCount = faces.size, yaw = 0f, pitch = 0f, roll = 0f,
+                faceCount = choice?.effectiveCount ?: 0, yaw = 0f, pitch = 0f, roll = 0f,
                 leftEyeOpen = null, rightEyeOpen = null, smiling = null,
                 hasAllLandmarks = false, noseBetweenEyes = false,
                 faceLeft = 0f, faceTop = 0f, faceWidth = 0f, faceHeight = 0f,
@@ -353,10 +368,29 @@ class LensCaptureEngine(
         val src = frame.bitmap
         return try {
             val f = frame.face
+            val side = kotlin.math.abs(frame.yaw) >= LensFaceCrop.SIDE_YAW
             val box = LensFaceCrop.cropBox(
                 f.left.toFloat(), f.top.toFloat(), f.width().toFloat(), f.height().toFloat(), src.width, src.height,
+                widthFactor = if (side) LensFaceCrop.SIDE_WIDTH_FACTOR else LensFaceCrop.WIDTH_FACTOR,
+                heightFactor = if (side) LensFaceCrop.SIDE_HEIGHT_FACTOR else LensFaceCrop.HEIGHT_FACTOR,
             )
-            val crop = Bitmap.createBitmap(src, box.left, box.top, box.width, box.height)
+            var crop = Bitmap.createBitmap(src, box.left, box.top, box.width, box.height)
+            // A person far behind who still falls inside the photo is painted over
+            // with flat gray, so Lens only ever sees the one face.
+            val masks = LensFaceChoice.maskRects(
+                frame.others.map { LensFaceChoice.FaceBox(it.left, it.top, it.width(), it.height()) },
+                LensFaceCrop.Box(box.left, box.top, box.width, box.height),
+            )
+            if (masks.isNotEmpty()) {
+                val paintable = if (crop.isMutable) crop else crop.copy(Bitmap.Config.ARGB_8888, true)
+                if (paintable != null) {
+                    val canvas = Canvas(paintable)
+                    val gray = Paint().apply { color = MASK_GRAY }
+                    masks.forEach { canvas.drawRect(it.left.toFloat(), it.top.toFloat(), it.right.toFloat(), it.bottom.toFloat(), gray) }
+                    if (paintable !== crop && crop !== src) crop.recycle()
+                    crop = paintable
+                }
+            }
             val (ow, oh) = LensFaceCrop.outputSize(box.width, box.height)
             val out = if (ow == crop.width && oh == crop.height) crop else Bitmap.createScaledBitmap(crop, ow, oh, true)
             if (out !== crop && crop !== src) crop.recycle()
@@ -381,6 +415,8 @@ class LensCaptureEngine(
     companion object {
         private const val CROP_PX = 128f
         private const val JPEG_QUALITY = 92
+        /** Flat gray painted over far-away faces inside the photo sent to Lens. */
+        private const val MASK_GRAY = 0xFF808080.toInt()
         /** After this long in a good still pose, accept a slightly softer frame. */
         private const val RELAX_AFTER_MS = 1_500L
     }

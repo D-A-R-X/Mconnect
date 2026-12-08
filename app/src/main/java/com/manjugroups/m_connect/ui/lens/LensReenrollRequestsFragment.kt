@@ -6,6 +6,7 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import androidx.core.view.isVisible
+import coil.load
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.setFragmentResult
 import androidx.lifecycle.Lifecycle
@@ -25,6 +26,7 @@ import com.manjugroups.m_connect.databinding.ItemLensRequestBinding
 import com.manjugroups.m_connect.network.ApiErrors
 import com.manjugroups.m_connect.network.ApiService
 import com.manjugroups.m_connect.network.LensReenrollDecideBody
+import com.manjugroups.m_connect.network.LensCaptureItem
 import com.manjugroups.m_connect.network.LensReenrollQueueItem
 import com.manjugroups.m_connect.ui.common.AppBottomSheets
 import com.manjugroups.m_connect.ui.common.Floater
@@ -46,11 +48,14 @@ data class LensRequestsUiState(
     val error: String? = null,
     /** requestId being approved / rejected. */
     val busy: String? = null,
+    /** Each requesting person's saved photos (staffId -> photos), loaded as rows appear. */
+    val photos: Map<String, List<LensCaptureItem>> = emptyMap(),
 )
 
 /** Managers' re-enroll request queue: load, approve, reject. */
 class LensRequestsViewModel : ViewModel() {
     private val api = ApiService.create()
+    private val photoRequested = mutableSetOf<String>()
     private val _state = MutableStateFlow(LensRequestsUiState())
     val state: StateFlow<LensRequestsUiState> = _state.asStateFlow()
 
@@ -76,6 +81,23 @@ class LensRequestsViewModel : ViewModel() {
                 throw e
             } catch (e: Exception) {
                 _state.update { it.copy(loading = false, refreshing = false, error = ApiErrors.noticeFor(e, "Couldn't load the requests.").text) }
+            }
+        }
+    }
+
+    /** The approver sees what the person is asking to redo: load their saved photos once. */
+    fun loadPhotos(token: String, staffId: String) {
+        if (staffId.isBlank() || !photoRequested.add(staffId)) return
+        viewModelScope.launch {
+            try {
+                val res = LensBusyRetry.response { api.getLensCaptures(token, staffId) }
+                val captures = res.body()?.captures.orEmpty().filter { !it.captureId.isNullOrBlank() && !it.url.isNullOrBlank() }
+                if (res.isSuccessful) _state.update { it.copy(photos = it.photos + (staffId to captures)) }
+                else photoRequested.remove(staffId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                photoRequested.remove(staffId) // retried when the row shows again
             }
         }
     }
@@ -112,7 +134,11 @@ class LensReenrollRequestsFragment : Fragment() {
     private val viewModel: LensRequestsViewModel by viewModels()
     private lateinit var session: SessionManager
     private var skeletonAnim: ObjectAnimator? = null
-    private val adapter = RequestAdapter(onDecide = ::onDecide)
+    private val adapter = RequestAdapter(
+        onDecide = ::onDecide,
+        onNeedPhotos = { staffId -> viewModel.loadPhotos(session.bearerToken, staffId) },
+        onOpenPhoto = ::showPhoto,
+    )
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
         _binding = FragmentLensRequestsBinding.inflate(inflater, container, false)
@@ -157,6 +183,7 @@ class LensReenrollRequestsFragment : Fragment() {
         }
         b.lensRequestsSwipe.isRefreshing = state.refreshing
         adapter.busyId = state.busy
+        adapter.photos = state.photos
         adapter.submitList(state.items)
         adapter.notifyItemRangeChanged(0, adapter.itemCount)
         val empty = !state.loading && state.items.isEmpty()
@@ -188,6 +215,28 @@ class LensReenrollRequestsFragment : Fragment() {
         }
     }
 
+    /** One saved photo, large, so the approver can look at it properly. Tap to close. */
+    private fun showPhoto(url: String, label: String) {
+        val ctx = requireContext()
+        val dialog = android.app.Dialog(ctx, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+        val frame = android.widget.FrameLayout(ctx).apply { setBackgroundColor(android.graphics.Color.BLACK) }
+        val image = android.widget.ImageView(ctx).apply { scaleType = android.widget.ImageView.ScaleType.FIT_CENTER }
+        frame.addView(image, android.widget.FrameLayout.LayoutParams(-1, -1))
+        frame.addView(
+            android.widget.TextView(ctx).apply {
+                text = label
+                setTextColor(android.graphics.Color.WHITE)
+                textSize = 15f
+                setPadding(48, 96, 48, 24)
+            },
+            android.widget.FrameLayout.LayoutParams(-2, -2, android.view.Gravity.TOP or android.view.Gravity.START),
+        )
+        image.load(url)
+        frame.setOnClickListener { dialog.dismiss() }
+        dialog.setContentView(frame)
+        dialog.show()
+    }
+
     override fun onDestroyView() {
         skeletonAnim?.cancel()
         skeletonAnim = null
@@ -198,9 +247,12 @@ class LensReenrollRequestsFragment : Fragment() {
 
     private class RequestAdapter(
         private val onDecide: (LensReenrollQueueItem, Boolean) -> Unit,
+        private val onNeedPhotos: (String) -> Unit,
+        private val onOpenPhoto: (String, String) -> Unit,
     ) : ListAdapter<LensReenrollQueueItem, RequestAdapter.Holder>(Diff) {
 
         var busyId: String? = null
+        var photos: Map<String, List<LensCaptureItem>> = emptyMap()
 
         class Holder(val b: ItemLensRequestBinding) : RecyclerView.ViewHolder(b.root)
 
@@ -227,8 +279,68 @@ class LensReenrollRequestsFragment : Fragment() {
             b.btnLensReqApprove.isEnabled = !busy
             b.btnLensReqReject.isEnabled = !busy
             b.btnLensReqApprove.text = if (busyId == item.requestId) "…" else b.root.context.getString(R.string.lens_approve)
+            bindPhotos(b, item)
             b.btnLensReqApprove.setOnClickListener { onDecide(item, true) }
             b.btnLensReqReject.setOnClickListener { onDecide(item, false) }
+        }
+
+        private fun attrColor(ctx: android.content.Context, attr: Int): Int {
+            val tv = android.util.TypedValue()
+            ctx.theme.resolveAttribute(attr, tv, true)
+            return tv.data
+        }
+
+        /** The person's saved photos, the ones they want to redo marked, so the approver can judge. */
+        private fun bindPhotos(b: ItemLensRequestBinding, item: LensReenrollQueueItem) {
+            val staffId = item.staffId.orEmpty()
+            val row = b.lensReqPhotoRow
+            val ctx = b.root.context
+            val saved = photos[staffId]
+            if (saved == null) {
+                b.lensReqPhotoScroll.isVisible = false
+                b.tvLensReqNoPhotos.isVisible = false
+                onNeedPhotos(staffId)
+                return
+            }
+            row.removeAllViews()
+            val asked = LensSelfRules.highlightedPoses(item.all, item.poses)
+            val ordered = LensPose.guidedOrder.mapNotNull { pose -> saved.firstOrNull { it.pose == pose.key }?.let { pose to it } }
+            b.lensReqPhotoScroll.isVisible = ordered.isNotEmpty()
+            b.tvLensReqNoPhotos.isVisible = ordered.isEmpty()
+            val dp = ctx.resources.displayMetrics.density
+            ordered.forEach { (pose, capture) ->
+                val cell = android.widget.LinearLayout(ctx).apply {
+                    orientation = android.widget.LinearLayout.VERTICAL
+                    gravity = android.view.Gravity.CENTER_HORIZONTAL
+                    alpha = if (pose in asked) 1f else 0.55f
+                }
+                val marked = pose in asked && item.all != true
+                val image = android.widget.ImageView(ctx).apply {
+                    scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
+                    setBackgroundResource(R.drawable.bg_lens_thumb)
+                    if (marked) {
+                        // Warning-colour outline: the photos this person wants to redo.
+                        foreground = android.graphics.drawable.GradientDrawable().apply {
+                            cornerRadius = 8 * dp
+                            setStroke((2 * dp).toInt(), attrColor(ctx, R.attr.colorWarning))
+                            setColor(android.graphics.Color.TRANSPARENT)
+                        }
+                    }
+                    load(capture.url)
+                    setOnClickListener { onOpenPhoto(capture.url.orEmpty(), pose.label) }
+                }
+                cell.addView(image, android.widget.LinearLayout.LayoutParams((64 * dp).toInt(), (80 * dp).toInt()))
+                cell.addView(
+                    android.widget.TextView(ctx).apply {
+                        text = pose.label
+                        textSize = 10f
+                        setTextColor(attrColor(ctx, if (marked) R.attr.colorWarning else R.attr.colorForegroundSecondary))
+                        gravity = android.view.Gravity.CENTER
+                    },
+                    android.widget.LinearLayout.LayoutParams((64 * dp).toInt(), android.widget.LinearLayout.LayoutParams.WRAP_CONTENT),
+                )
+                row.addView(cell, android.widget.LinearLayout.LayoutParams(-2, -2).apply { marginEnd = (8 * dp).toInt() })
+            }
         }
 
         object Diff : DiffUtil.ItemCallback<LensReenrollQueueItem>() {

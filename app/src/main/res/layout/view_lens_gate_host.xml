@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Lens enrollment gate host. Covers the whole app (added over the activity
+  window by MainActivity, like the mandatory update page) and swallows touches.
+  It holds LensGateFragment; there is no close button and Back never leaves it
+  (LensGateHost). Elevation sits just under the mandatory update page (24dp).
+-->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/lensGateHost"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="?attr/colorSurfacePrimary"
+    android:clickable="true"
+    android:elevation="20dp"
+    android:focusable="true"
+    android:visibility="gone">
+
+    <FrameLayout
+        android:id="@+id/lensGateContainer"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent" />
+</FrameLayout>

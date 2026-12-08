@@ -28,8 +28,12 @@ object LensMeStore {
         val loading: Boolean = false,
         /** The server answered 404: not deployed. */
         val unsupported: Boolean = false,
+        /** The last read failed (offline, server error) before any answer this launch. */
+        val failed: Boolean = false,
     ) {
         val task: LensSelfRules.Task? get() = if (unsupported) null else LensSelfRules.task(me?.task)
+        /** The server has answered for [staffId] this launch (a task, no task, or "not deployed"). */
+        val answered: Boolean get() = me != null || unsupported
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -40,6 +44,7 @@ object LensMeStore {
 
     private const val PREFS = "lens_me"
     private const val KEY_SUPPORTED = "supported_"
+    private const val KEY_TASK = "task_"
     private const val MIN_INTERVAL_MS = 60_000L
 
     /** True once /api/lens/me has answered for this staff member (feature deployed). */
@@ -51,6 +56,17 @@ object LensMeStore {
             if (s.me != null) return true
         }
         return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_SUPPORTED + staffId, false)
+    }
+
+    /**
+     * The task the server last gave this staff member, kept on the phone so the
+     * enrollment gate is up at once after closing and reopening the app.
+     */
+    fun cachedTask(context: Context, staffId: String?): LensSelfRules.Task? {
+        if (staffId.isNullOrBlank()) return null
+        return LensGatePolicy.decode(
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_TASK + staffId, null),
+        )
     }
 
     /**
@@ -68,7 +84,12 @@ object LensMeStore {
             _state.value = State(staffId = staffId)
             lastLoadAt = 0L
         } else {
-            if (job?.isActive == true) return
+            if (job?.isActive == true) {
+                if (!force) return
+                // A refresh that started before an enrollment must not win over
+                // the one asked for after it.
+                job?.cancel()
+            }
             if (!force && now - lastLoadAt < MIN_INTERVAL_MS && (current.me != null || current.unsupported)) return
         }
         val appContext = context.applicationContext
@@ -83,18 +104,20 @@ object LensMeStore {
                     res.isSuccessful && body != null && body.success != false -> {
                         _state.value = State(me = body, staffId = staffId, loading = false, unsupported = false)
                         remember(appContext, staffId, true)
+                        rememberTask(appContext, staffId, LensSelfRules.task(body.task))
                     }
                     res.code() == 404 -> {
                         _state.value = State(staffId = staffId, loading = false, unsupported = true)
                         remember(appContext, staffId, false)
+                        rememberTask(appContext, staffId, null)
                     }
                     // Any other failure: keep what we had (offline, busy, 5xx).
-                    else -> _state.value = _state.value.copy(loading = false)
+                    else -> _state.value = _state.value.copy(loading = false, failed = true)
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (_state.value.staffId == staffId) _state.value = _state.value.copy(loading = false)
+                if (_state.value.staffId == staffId) _state.value = _state.value.copy(loading = false, failed = true)
             }
         }
     }
@@ -104,6 +127,11 @@ object LensMeStore {
         job?.cancel()
         _state.value = State()
         lastLoadAt = 0L
+    }
+
+    private fun rememberTask(context: Context, staffId: String, task: LensSelfRules.Task?) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString(KEY_TASK + staffId, LensGatePolicy.encode(task)).apply()
     }
 
     private fun remember(context: Context, staffId: String, supported: Boolean) {

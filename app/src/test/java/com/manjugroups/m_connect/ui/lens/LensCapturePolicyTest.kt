@@ -43,10 +43,10 @@ class LensCapturePolicyTest {
         assertNull("between straight and slight", LensCapturePolicy.poseFor(7f))
         assertEquals(LensPose.SLIGHT_LEFT, LensCapturePolicy.poseFor(15f))
         assertEquals(LensPose.SLIGHT_RIGHT, LensCapturePolicy.poseFor(-20f))
-        assertEquals(LensPose.MORE_LEFT, LensCapturePolicy.poseFor(47f))
-        assertEquals(LensPose.MORE_RIGHT, LensCapturePolicy.poseFor(-50f))
-        assertNull("between slight and a real side turn", LensCapturePolicy.poseFor(38f))
-        assertNull("past 50 degrees is never used", LensCapturePolicy.poseFor(51f))
+        assertEquals(LensPose.MORE_LEFT, LensCapturePolicy.poseFor(30f))
+        assertEquals(LensPose.MORE_RIGHT, LensCapturePolicy.poseFor(-33f))
+        assertEquals("overlap with slight resolves to slight when nothing is asked", LensPose.SLIGHT_LEFT, LensCapturePolicy.poseFor(25f))
+        assertNull("past 34 degrees is never used", LensCapturePolicy.poseFor(36f))
         assertNull("gap between straight and slight", LensCapturePolicy.poseFor(12f))
         assertNull(LensCapturePolicy.poseFor(-55f))
     }
@@ -54,18 +54,16 @@ class LensCapturePolicyTest {
     @Test
     fun aPoseMustDifferFromPhotosAlreadyTaken() {
         val taken = mapOf(LensPose.SLIGHT_LEFT to 18f)
-        assertFalse("too close to slight left", LensCapturePolicy.distinctEnough(26f, taken, LensPose.MORE_LEFT))
-        assertFalse("still too close", LensCapturePolicy.distinctEnough(30f, taken, LensPose.MORE_LEFT))
-        assertTrue(LensCapturePolicy.distinctEnough(34f, taken, LensPose.MORE_LEFT))
+        assertFalse("too close to slight left", LensCapturePolicy.distinctEnough(21f, taken, LensPose.MORE_LEFT))
+        assertFalse("still too close", LensCapturePolicy.distinctEnough(23f, taken, LensPose.MORE_LEFT))
+        assertTrue(LensCapturePolicy.distinctEnough(25f, taken, LensPose.MORE_LEFT))
+        assertTrue(LensCapturePolicy.distinctEnough(36f, taken, LensPose.MORE_LEFT))
         assertTrue("its own retake is fine", LensCapturePolicy.distinctEnough(18f, taken, LensPose.SLIGHT_LEFT))
     }
 
     @Test
-    fun requiredPosesAreStraightAndBothSlightTurns() {
-        assertEquals(
-            setOf(LensPose.STRAIGHT, LensPose.SLIGHT_LEFT, LensPose.SLIGHT_RIGHT),
-            LensPose.required.toSet(),
-        )
+    fun allFivePosesAreMandatory() {
+        assertEquals(LensPose.entries.toSet(), LensPose.required.toSet())
         assertEquals(LensPose.STRAIGHT, LensPose.guidedOrder.first())
         assertEquals(LensPose.SLIGHT_LEFT, LensPose.fromKey("slight_left"))
         assertNull(LensPose.fromKey("side"))
@@ -104,8 +102,10 @@ class LensCapturePolicyTest {
         assertEquals(LensHint.COVERED, LensCapturePolicy.geometryHint(sample(landmarks = false)))
         // A strongly turned head that hides the nose/eye alignment is told to turn less.
         assertEquals(LensHint.TURN_LESS, LensCapturePolicy.geometryHint(sample(yaw = 15f, noseBetween = false)))
-        // A real side turn (more left/right) doesn't need both eyes or the nose rule.
-        assertNull(LensCapturePolicy.geometryHint(sample(yaw = 47f, noseBetween = false, eyes = 0.05f)))
+        // A side turn (more left/right) still needs both eyes and the nose between them.
+        assertEquals(LensHint.TURN_LESS, LensCapturePolicy.geometryHint(sample(yaw = 30f, noseBetween = false)))
+        assertEquals(LensHint.TURN_LESS, LensCapturePolicy.geometryHint(sample(yaw = 30f, landmarks = false)))
+        assertNull(LensCapturePolicy.geometryHint(sample(yaw = 30f, eyes = 0.05f)))
         assertEquals(LensHint.OPEN_EYES, LensCapturePolicy.geometryHint(sample(eyes = 0.2f)))
         // Unclassified eyes (common on a turned head) are unknown, not closed.
         assertNull(LensCapturePolicy.geometryHint(sample(eyes = null)))

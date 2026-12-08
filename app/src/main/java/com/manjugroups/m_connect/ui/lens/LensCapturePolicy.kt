@@ -25,9 +25,9 @@ enum class LensPose(
 ) {
     STRAIGHT("straight", "Straight", true, 0f),
     SLIGHT_LEFT("slight_left", "Slight left", true, 22f),
-    MORE_LEFT("more_left", "More left", false, 47f),
+    MORE_LEFT("more_left", "More left", true, 37f),
     SLIGHT_RIGHT("slight_right", "Slight right", true, -22f),
-    MORE_RIGHT("more_right", "More right", false, -47f);
+    MORE_RIGHT("more_right", "More right", true, -37f);
 
     companion object {
         /** Guided order: straight, left side, back through centre, right side. */
@@ -119,7 +119,7 @@ object LensCapturePolicy {
      * same at 22..30). The test phone's log showed people settle at 35..45 for a
      * side turn; past ~45 the nose crosses the far eye and Lens can't align it.
      */
-    const val MORE_MAX = 50f
+    const val MORE_MAX = 34f
     /** Head tilt toward a shoulder. ML Kit's angles jitter a few degrees per frame. */
     const val LEVEL_MAX = 12f
     /**
@@ -128,15 +128,18 @@ object LensCapturePolicy {
      */
     // User's angles (18 Nov): slight 15..30, more 45..50, straight within 5.
     const val SLIGHT_CAPTURE_MIN = 15f
-    const val SLIGHT_CAPTURE_MAX = 30f
+    const val SLIGHT_CAPTURE_MAX = 26f
     /**
      * People stop turning the moment the ring fills, so "more" must start well
      * past "slight" or the two photos look the same (user, 18 Nov). The phone's
      * log showed people settle at 35..45 for a side turn when left to it.
      */
-    const val MORE_CAPTURE_MIN = 45f
+    const val MORE_CAPTURE_MIN = 24f
+    // 8 Dec: Lens answered NO_FACE for a clean 3/4 view that ML Kit read at 40..50
+    // degrees (ML Kit under-reads big turns, so the real angle was well past that).
+    // The side views now capture at 32..42 as ML Kit reads them.
     /** Every photo must differ from the ones already taken by at least this much yaw. */
-    const val MIN_POSE_SEPARATION = 15f
+    const val MIN_POSE_SEPARATION = 6f
     /** Up/down: a phone held a little low reads ~10 degrees; Lens tolerates mild pitch. */
     const val PITCH_MAX = 15f
 
@@ -166,9 +169,41 @@ object LensCapturePolicy {
     /** Floor used after the person has held a good pose for a while on a soft camera. */
     const val SHARP_MIN_RELAXED = 12.0
 
-    /** The pose a yaw belongs to, or null between buckets / past the limit. */
-    fun poseFor(yaw: Float): LensPose? {
+    /**
+     * Degrees the side-view window is moved toward the camera. Starts at 0. Each
+     * time Lens refuses a side view ("no face": the head was turned past what it
+     * can read, whatever the phone's own angle reading said) the next try asks for
+     * a smaller turn, so the person never repeats the same refused photo. Lens is
+     * the judge here because ML Kit's yaw drifts by person, side and phone position.
+     */
+    @Volatile
+    var sideEase: Float = 0f
+        private set
+
+    const val SIDE_EASE_STEP = 8f
+    const val SIDE_EASE_MAX = 8f
+
+    fun moreMin(): Float = MORE_CAPTURE_MIN - sideEase
+    fun moreMax(): Float = MORE_MAX - sideEase
+
+    /** Call with the poses Lens refused in the last upload. */
+    fun noteSideRefused(refused: Collection<LensPose>) {
+        if (refused.any { it == LensPose.MORE_LEFT || it == LensPose.MORE_RIGHT }) {
+            sideEase = (sideEase + SIDE_EASE_STEP).coerceAtMost(SIDE_EASE_MAX)
+        }
+    }
+
+    fun resetSideEase() { sideEase = 0f }
+
+    /**
+     * The pose a yaw belongs to, or null between buckets / past the limit. When
+     * the pose being asked for is a side view, its (possibly eased) window wins
+     * over the slight window it may overlap.
+     */
+    fun poseFor(yaw: Float, asked: LensPose? = null): LensPose? {
         val a = abs(yaw)
+        if (asked == LensPose.MORE_LEFT && yaw > 0 && a >= moreMin() && a <= moreMax()) return asked
+        if (asked == LensPose.MORE_RIGHT && yaw < 0 && a >= moreMin() && a <= moreMax()) return asked
         return when {
             a <= STRAIGHT_MAX -> LensPose.STRAIGHT
             a < SLIGHT_CAPTURE_MIN -> null
@@ -193,7 +228,7 @@ object LensCapturePolicy {
     fun geometryHint(s: LensFaceSample): LensHint? {
         if (s.faceCount == 0) return LensHint.NO_FACE
         if (s.faceCount > 1) return LensHint.MULTIPLE_FACES
-        if (abs(s.yaw) > MORE_MAX) return LensHint.TURN_LESS
+        if (abs(s.yaw) > moreMax()) return LensHint.TURN_LESS
         if (abs(s.roll) > LEVEL_MAX) return LensHint.HEAD_LEVEL
         if (abs(s.pitch) > PITCH_MAX) return LensHint.LOOK_AHEAD
         // Whole head inside the frame with some space around it.
@@ -218,15 +253,20 @@ object LensCapturePolicy {
                 // Straight: every landmark must show; a covered face hides some.
                 if (!s.hasAllLandmarks || !s.noseBetweenEyes) return LensHint.COVERED
             }
-            a < MORE_CAPTURE_MIN -> {
+            a < moreMin() -> {
                 // Slight turn: when the eyes and nose are found, the nose must
                 // sit between the eyes (the Lens alignment rule).
                 if (s.hasEyesAndNose && !s.noseBetweenEyes) return LensHint.TURN_LESS
             }
-            // Side turn (more left/right): the far eye is hidden or foreshortened,
-            // so no eye or landmark rule; one clear, still, sharp face is enough.
+            else -> {
+                // Side turn (more left/right). 8 Dec: ML Kit read a near-profile at
+                // 32..42 degrees and Lens answered NO_FACE. A turn Lens can use still
+                // shows BOTH eyes with the nose between them (its alignment rule), so
+                // a head whose far eye is gone or crossed by the nose is turned too far.
+                if (!s.hasEyesAndNose || !s.noseBetweenEyes) return LensHint.TURN_LESS
+            }
         }
-        if (a < MORE_CAPTURE_MIN) {
+        if (a < moreMin()) {
             val eyesMin = if (a >= SLIGHT_MIN) EYES_OPEN_MIN_TURNED else EYES_OPEN_MIN
             // Unclassified eyes (null) are unknown, not closed. A turned head
             // reads its far eye low, so a slight turn judges the nearer eye.
@@ -242,7 +282,7 @@ object LensCapturePolicy {
     fun windowFor(pose: LensPose): ClosedFloatingPointRange<Float> = when (pose) {
         LensPose.STRAIGHT -> 0f..STRAIGHT_MAX
         LensPose.SLIGHT_LEFT, LensPose.SLIGHT_RIGHT -> SLIGHT_CAPTURE_MIN..SLIGHT_CAPTURE_MAX
-        LensPose.MORE_LEFT, LensPose.MORE_RIGHT -> MORE_CAPTURE_MIN..MORE_MAX
+        LensPose.MORE_LEFT, LensPose.MORE_RIGHT -> moreMin()..moreMax()
     }
 
     /**

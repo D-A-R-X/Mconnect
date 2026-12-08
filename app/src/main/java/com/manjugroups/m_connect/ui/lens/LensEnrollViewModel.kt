@@ -55,6 +55,15 @@ data class LensEnrollUiState(
 
     val requiredDone: Boolean get() = single?.let { it in photos } ?: LensPose.required.all { it in photos }
     val allDone: Boolean get() = pending.isEmpty()
+
+    companion object {
+        /**
+         * All five angles are mandatory (user decision, 8 Dec), so a fresh full head
+         * turn skips nothing: this set is empty. It stays a set so the flow keeps one
+         * place to say which poses a full session leaves out.
+         */
+        val optionalSkipped: Set<LensPose> = LensPose.entries.filter { !it.required }.toSet()
+    }
 }
 
 class LensEnrollViewModel : ViewModel() {
@@ -77,7 +86,7 @@ class LensEnrollViewModel : ViewModel() {
             it.copy(
                 replace = replace && single == null,
                 single = single,
-                skipped = if (single != null) LensPose.entries.filter { p -> p != single }.toSet() else emptySet(),
+                skipped = if (single != null) LensPose.entries.filter { p -> p != single }.toSet() else LensEnrollUiState.optionalSkipped,
             )
         }
         if (existingSamples <= 0 && !replace) _state.update { it.copy(replace = false) }
@@ -136,7 +145,7 @@ class LensEnrollViewModel : ViewModel() {
             LensEnrollUiState(
                 replace = s.replace,
                 single = s.single,
-                skipped = if (s.single != null) s.skipped else emptySet(),
+                skipped = if (s.single != null) s.skipped else LensEnrollUiState.optionalSkipped,
             )
         }
     }
@@ -169,14 +178,19 @@ class LensEnrollViewModel : ViewModel() {
                 val body = response.body()
                 if (response.isSuccessful && body != null && body.ok != false && body.success != false) {
                     val all = body.failed.orEmpty().map { f ->
-                        LensPose.fromKey(f.pose) to (f.message?.takeIf { it.isNotBlank() } ?: LensErrors.photoMessageFor(f.code))
+                        LensPose.fromKey(f.pose) to LensErrors.withReason(
+                            f.message?.takeIf { it.isNotBlank() } ?: LensErrors.photoMessageFor(f.code),
+                            f.reason,
+                        )
                     }
                     val failed = all.mapNotNull { (pose, msg) -> pose?.let { it to msg } }.toMap()
                     val other = all.filter { it.first == null }.map { it.second }
+                    LensCapturePolicy.noteSideRefused(failed.keys)
                     _state.update { it.copy(upload = LensUploadState.Done(body), failedByPose = failed, otherFailures = other) }
                 } else {
                     val raw = runCatching { response.errorBody()?.string() }.getOrNull()
                     val outcome = LensErrors.parse(response.code(), raw)
+                    LensCapturePolicy.noteSideRefused(outcome.failed.mapNotNull { it.pose })
                     _state.update {
                         it.copy(
                             upload = LensUploadState.Failed(outcome),

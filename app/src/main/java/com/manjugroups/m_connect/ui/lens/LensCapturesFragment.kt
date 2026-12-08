@@ -377,6 +377,9 @@ class LensCapturesFragment : Fragment() {
             item.root.isClickable = false
 
             // Self: retake only an enabled pose; never delete.
+            // Managers: an EMPTY optional side view offers no Capture. Lens refuses
+            // the extreme angle, so the button was a dead end (3 required angles
+            // already enrol the person). An existing optional photo can still be retaken.
             val canRetake = if (selfMode) pose in selfActions!!.retakePoses else true
             item.btnLensCapRetake.isVisible = canRetake
             item.btnLensCapRetake.text = getString(if (photo == null) R.string.lens_capture_pose else R.string.lens_retake)

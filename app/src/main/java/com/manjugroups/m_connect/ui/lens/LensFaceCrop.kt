@@ -24,6 +24,15 @@ object LensFaceCrop {
 
     const val WIDTH_FACTOR = 1.45f
     const val HEIGHT_FACTOR = 1.6f
+    /**
+     * Side views: ML Kit's box around a turned head hugs the visible face and
+     * clips the ear and the back of the head, which the Lens detector needs to
+     * recognise a profile as the same person. A little more room on each side.
+     */
+    const val SIDE_WIDTH_FACTOR = 1.8f
+    const val SIDE_HEIGHT_FACTOR = 1.7f
+    /** |yaw| from which a photo counts as a side view for the crop. */
+    const val SIDE_YAW = 28f
     const val SHIFT_UP = 0.08f
     /** Portrait width / height. */
     const val ASPECT = 0.8f
@@ -36,14 +45,16 @@ object LensFaceCrop {
     fun cropBox(
         faceLeft: Float, faceTop: Float, faceWidth: Float, faceHeight: Float,
         imageWidth: Int, imageHeight: Int,
+        widthFactor: Float = WIDTH_FACTOR,
+        heightFactor: Float = HEIGHT_FACTOR,
     ): Box {
         if (imageWidth <= 0 || imageHeight <= 0) return Box(0, 0, max(0, imageWidth), max(0, imageHeight))
         if (faceWidth <= 0f || faceHeight <= 0f) return Box(0, 0, imageWidth, imageHeight)
         val cx = faceLeft + faceWidth / 2f
         val cy = faceTop + faceHeight / 2f - SHIFT_UP * faceHeight
 
-        var w = faceWidth * WIDTH_FACTOR
-        var h = faceHeight * HEIGHT_FACTOR
+        var w = faceWidth * widthFactor
+        var h = faceHeight * heightFactor
         // 4:5 portrait by growing the short side (never cuts the head).
         if (w / h < ASPECT) w = h * ASPECT else h = w / ASPECT
 
