@@ -129,12 +129,11 @@ class LensCaptureEngine(
         goodSince.remove(pose)
     }
 
-    /** Shutter tapped: the next analysed frame takes the held good frame. */
+    /** Shutter tapped: the next analysed frame with a face is taken. */
     fun requestShot() {
         shotRequested = true
     }
 
-    private fun fresh(r: Ready?, now: Long): Boolean = r != null && now - r.at <= READY_FRESH_MS
 
     fun close() {
         closed = true
@@ -214,20 +213,29 @@ class LensCaptureEngine(
                 }
             }
 
-            // Shutter: take the held good frame of the pose being asked for.
-            if (shotRequested) {
+            // Shutter (10 Dec, user: "they can capture whatever, don't restrict"):
+            // any frame with a face is taken as the pose being asked for, at any
+            // angle, light or sharpness. The only rule is that a face is visible.
+            val faceVisible = faces.isNotEmpty() && target != null && target in pending
+            if (shotRequested && faceVisible && target != null) {
                 shotRequested = false
-                val shot = ready
-                if (shot != null && fresh(shot, now) && shot.pose == target && shot.pose in pending) {
+                val choice = chooseFaces(faces)
+                val face = faces[choice?.main ?: 0]
+                val others = choice?.ignored.orEmpty().map { Rect(faces[it].boundingBox) }
+                val bitmap = uprightBitmap(image, rotation)
+                if (bitmap != null) {
+                    val frame = Frame(bitmap, Rect(face.boundingBox), face.headEulerAngleY, others)
+                    val score = runCatching { LensCapturePolicy.score(target, sample, pixelStats(bitmap, face.boundingBox)) }
+                        .getOrDefault(0.5)
                     ready = null
-                    goodSince.remove(shot.pose)
-                    takenYaw[shot.pose] = shot.frame.yaw
-                    encodeFaceCrop(shot.frame)?.let { photo ->
+                    goodSince.remove(target)
+                    takenYaw[target] = frame.yaw
+                    encodeFaceCrop(frame)?.let { photo ->
                         listener.onCaptured(
                             LensCapturedPhoto(
-                                pose = shot.pose,
+                                pose = target,
                                 jpeg = photo.jpeg,
-                                score = shot.score,
+                                score = score,
                                 width = photo.width,
                                 height = photo.height,
                                 faceWidthPx = photo.faceWidth,
@@ -237,10 +245,8 @@ class LensCaptureEngine(
                 }
             }
 
-            val heldNow = ready?.takeIf { fresh(it, now) && it.pose == target && it.pose in pending }
-            val holding = heldNow?.pose
-            val turn = if (target != null && sample.faceCount == 1) LensCapturePolicy.turnProgress(target, sample.yaw) else 0f
-            val progress = if (heldNow != null) 1f else 0.75f * turn
+            val holding = if (faceVisible) target else null
+            val progress = if (faceVisible) 1f else 0f
             frameLog?.let { f ->
                 runCatching {
                     f.appendText("${now} target=${target?.key} hint=${hint ?: "ok"} pose=${pose?.key} rawYaw=${"%.1f".format(raw.yaw)} prog=${"%.2f".format(progress)} ${debugLine(sample, still, lastStats).replace('\n', ' ')}\n")
@@ -261,7 +267,7 @@ class LensCaptureEngine(
                     debug = debugLine(sample, still, lastStats),
                     target = target,
                     progress = progress,
-                    ready = heldNow != null,
+                    ready = faceVisible,
                 ),
             )
         } finally {

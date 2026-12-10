@@ -51,8 +51,8 @@ import java.util.concurrent.Executors
  * Lens face enrollment for one staff member.
  *
  * Capture mode: camera with on-device face detection. The person takes 3
- * photos themselves: straight → left → right. The shutter button is enabled
- * only while the face passes every check for the pose asked for (10 Dec, user).
+ * photos themselves: straight → left → right. The shutter works whenever a
+ * face is visible, at any angle (10 Dec, user).
  * Review mode: the 3 photos, retake any pose, optional Replace, upload.
  */
 class LensEnrollFragment : Fragment() {
