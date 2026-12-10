@@ -123,6 +123,9 @@ class LensGateFragment : Fragment() {
         val poses = if (action == LensGatePolicy.Action.RETAKE_POSES) LensSelfRules.grantedPoses(grant).toList() else emptyList()
         b.gatePoseList.isVisible = poses.isNotEmpty()
         if (poses.isNotEmpty()) renderPoseList(poses, state, grant?.grantedAt)
+        // The grant names only old side views the app no longer takes: nothing to
+        // capture here, so say who can fix it instead of showing an empty list.
+        val nothingToTake = action == LensGatePolicy.Action.RETAKE_POSES && poses.isEmpty() && !state.loading
 
         b.btnGatePrimary.isVisible = action != LensGatePolicy.Action.RETAKE_POSES
         b.btnGatePrimary.text = getString(
@@ -134,6 +137,11 @@ class LensGateFragment : Fragment() {
         if (state.loading) {
             b.tvGateStatus.isVisible = true
             b.tvGateStatus.text = getString(R.string.lens_gate_checking)
+        } else if (nothingToTake) {
+            b.tvGateStatus.isVisible = true
+            b.tvGateStatus.text = getString(R.string.lens_gate_ask_admin)
+        } else if (b.tvGateStatus.text == getString(R.string.lens_gate_ask_admin)) {
+            b.tvGateStatus.isVisible = false
         } else if (b.tvGateStatus.text == getString(R.string.lens_gate_checking)) {
             b.tvGateStatus.isVisible = false
         }

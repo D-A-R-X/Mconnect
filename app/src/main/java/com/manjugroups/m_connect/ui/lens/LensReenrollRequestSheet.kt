@@ -71,7 +71,7 @@ object LensReenrollRequestSheet {
         ).apply { topMargin = dp(ctx, 6) })
 
         // The photos the person has (any pose without a photo can't be "redone").
-        val havePoses = LensPose.allOrder.filter { pose -> captures.any { it.pose == pose.key } }
+        val havePoses = LensPose.guidedOrder.filter { pose -> captures.any { it.pose == pose.key } }
         val boxes = havePoses.map { pose ->
             CheckBox(ctx).apply {
                 text = pose.label

@@ -41,11 +41,15 @@ object LensSelfRules {
         else -> null
     }
 
-    /** Poses an open grant lets the staff member retake (every pose when [LensReenrollGrant.all]). */
+    /**
+     * Poses an open grant lets the staff member retake: the 3 photos the app
+     * takes (straight, left, right). Old more_* side views are never retaken
+     * (10 Dec, same as iPhone); a grant naming only those leaves nothing to take.
+     */
     fun grantedPoses(grant: LensReenrollGrant?): Set<LensPose> {
         if (grant == null) return emptySet()
-        if (grant.all == true) return LensPose.entries.toSet()
-        return grant.poses.orEmpty().mapNotNull { LensPose.fromKey(it) }.toSet()
+        if (grant.all == true) return LensPose.guidedOrder.toSet()
+        return grant.poses.orEmpty().mapNotNull { LensPose.fromKey(it) }.filter { it in LensPose.guidedOrder }.toSet()
     }
 
     /** What the self screen offers, from the server's view of the signed-in staff member. */
