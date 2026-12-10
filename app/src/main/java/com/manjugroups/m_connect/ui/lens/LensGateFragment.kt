@@ -144,7 +144,7 @@ class LensGateFragment : Fragment() {
         list.removeAllViews()
         val ctx = requireContext()
         val dp = resources.displayMetrics.density
-        poses.sortedBy { LensPose.guidedOrder.indexOf(it) }.forEach { pose ->
+        poses.sortedBy { LensPose.allOrder.indexOf(it) }.forEach { pose ->
             val done = state.me?.captures.orEmpty().any {
                 it.pose == pose.key && (it.capturedAt ?: 0.0) > (grantedAt ?: 0.0)
             }

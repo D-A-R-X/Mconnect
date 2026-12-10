@@ -150,6 +150,27 @@
                 android:textSize="13sp"
                 android:visibility="invisible" />
 
+            <!-- Shutter: enabled only while the face is right for the pose asked for -->
+            <FrameLayout
+                android:id="@+id/btnLensShutter"
+                android:layout_width="74dp"
+                android:layout_height="74dp"
+                android:layout_marginTop="16dp"
+                android:alpha="0.45"
+                android:background="@drawable/bg_attendance_camera_capture_outer"
+                android:clickable="true"
+                android:contentDescription="@string/lens_shutter"
+                android:enabled="false"
+                android:focusable="true">
+
+                <View
+                    android:id="@+id/vLensShutterInner"
+                    android:layout_width="58dp"
+                    android:layout_height="58dp"
+                    android:layout_gravity="center"
+                    android:background="@drawable/bg_attendance_camera_capture_inner" />
+            </FrameLayout>
+
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -179,7 +200,7 @@
             </LinearLayout>
         </LinearLayout>
 
-        <!-- Shutter flash on each auto-capture -->
+        <!-- Shutter flash on each photo -->
         <View
             android:id="@+id/lensFlash"
             android:layout_width="match_parent"

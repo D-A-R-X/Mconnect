@@ -23,15 +23,24 @@ enum class LensPose(
     /** Yaw the picture ideally has (person's left = positive). */
     val targetYaw: Float,
 ) {
+    // 10 Dec (user): the person takes 3 photos with a shutter button: straight,
+    // left and right (a small turn). Left/right keep the slight_* keys the server
+    // and Lens already know.
     STRAIGHT("straight", "Straight", true, 0f),
-    SLIGHT_LEFT("slight_left", "Slight left", true, 22f),
-    MORE_LEFT("more_left", "More left", true, 37f),
-    SLIGHT_RIGHT("slight_right", "Slight right", true, -22f),
-    MORE_RIGHT("more_right", "More right", true, -37f);
+    SLIGHT_LEFT("slight_left", "Left", true, 20f),
+    /** Old 5-photo enrollments only: still shown, retaken and deleted, never asked for. */
+    MORE_LEFT("more_left", "More left", false, 37f),
+    SLIGHT_RIGHT("slight_right", "Right", true, -20f),
+    /** Old 5-photo enrollments only (see [MORE_LEFT]). */
+    MORE_RIGHT("more_right", "More right", false, -37f);
 
     companion object {
-        /** Guided order: straight, left side, back through centre, right side. */
-        val guidedOrder: List<LensPose> = listOf(STRAIGHT, SLIGHT_LEFT, MORE_LEFT, SLIGHT_RIGHT, MORE_RIGHT)
+        /** The photos a new enrollment takes, in order: straight, left, right. */
+        val guidedOrder: List<LensPose> = listOf(STRAIGHT, SLIGHT_LEFT, SLIGHT_RIGHT)
+        /** Old side views, kept so saved 5-photo enrollments still show. */
+        val legacy: List<LensPose> = listOf(MORE_LEFT, MORE_RIGHT)
+        /** Every pose in display order (new ones first, then the old side views). */
+        val allOrder: List<LensPose> = guidedOrder + legacy
         val required: List<LensPose> = entries.filter { it.required }
         fun fromKey(key: String?): LensPose? = entries.firstOrNull { it.key == key }
     }
@@ -111,7 +120,8 @@ enum class LensHint(val text: String) {
 object LensCapturePolicy {
 
     // ── Pose angles (degrees) ──
-    const val STRAIGHT_MAX = 5f
+    /** Straight photo: the head may sit a little off centre (the person taps when ready). */
+    const val STRAIGHT_MAX = 8f
     const val SLIGHT_MIN = 10f
     const val SLIGHT_MAX = 20f
     /**
@@ -127,8 +137,10 @@ object LensCapturePolicy {
      * head held near a boundary (e.g. 20 degrees) can't fill two poses at once.
      */
     // User's angles (18 Nov): slight 15..30, more 45..50, straight within 5.
-    const val SLIGHT_CAPTURE_MIN = 15f
-    const val SLIGHT_CAPTURE_MAX = 26f
+    // 10 Dec: left/right are a small turn the person holds while tapping the
+    // shutter, so the window is wide: 12..30 degrees.
+    const val SLIGHT_CAPTURE_MIN = 12f
+    const val SLIGHT_CAPTURE_MAX = 30f
     /**
      * People stop turning the moment the ring fills, so "more" must start well
      * past "slight" or the two photos look the same (user, 18 Nov). The phone's
@@ -208,8 +220,7 @@ object LensCapturePolicy {
             a <= STRAIGHT_MAX -> LensPose.STRAIGHT
             a < SLIGHT_CAPTURE_MIN -> null
             a <= SLIGHT_CAPTURE_MAX -> if (yaw > 0) LensPose.SLIGHT_LEFT else LensPose.SLIGHT_RIGHT
-            a < MORE_CAPTURE_MIN -> null
-            a <= MORE_MAX -> if (yaw > 0) LensPose.MORE_LEFT else LensPose.MORE_RIGHT
+            // A bigger turn is only a pose when an old side view is being retaken.
             else -> null
         }
     }

@@ -125,7 +125,7 @@ class LensSelfRulesTest {
     @Test
     fun scopeAndHomeCard() {
         assertEquals("All photos", LensSelfRules.scopeLabel(true, listOf("straight")))
-        assertEquals("Straight, Slight left", LensSelfRules.scopeLabel(false, listOf("straight", "slight_left")))
+        assertEquals("Straight, Left", LensSelfRules.scopeLabel(false, listOf("straight", "slight_left")))
         assertNull(LensSelfRules.taskCard(null, null))
         assertEquals("Enroll your face for Lens", LensSelfRules.taskCard(LensSelfRules.Task.ENROLL, null)?.title)
         val card = LensSelfRules.taskCard(LensSelfRules.Task.REENROLL, LensReenrollGrant(all = false, poses = listOf("more_left")))

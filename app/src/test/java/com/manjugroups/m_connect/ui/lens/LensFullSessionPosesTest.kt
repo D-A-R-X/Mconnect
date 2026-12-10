@@ -6,30 +6,31 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** A fresh full head turn asks for all five angles: none is optional. */
+/** A fresh enrollment takes 3 photos (straight, left, right); old side views are never asked for. */
 class LensFullSessionPosesTest {
 
     private fun photo(pose: LensPose) = LensCapturedPhoto(pose, ByteArray(4), 0.8, 480, 600, 200)
     private fun fresh() = LensEnrollUiState(skipped = LensEnrollUiState.optionalSkipped)
 
     @Test
-    fun noPoseIsSkippedByDefault() {
-        assertTrue(LensEnrollUiState.optionalSkipped.isEmpty())
+    fun onlyTheOldSideViewsAreLeftOut() {
+        assertEquals(setOf(LensPose.MORE_LEFT, LensPose.MORE_RIGHT), LensEnrollUiState.optionalSkipped)
         val s = fresh()
         assertEquals(LensPose.STRAIGHT, s.target)
-        assertEquals(LensPose.entries.toSet(), s.pending)
+        assertEquals(setOf(LensPose.STRAIGHT, LensPose.SLIGHT_LEFT, LensPose.SLIGHT_RIGHT), s.pending)
     }
 
     @Test
-    fun theSessionNeedsAllFivePhotos() {
+    fun theSessionNeedsStraightLeftAndRight() {
         var s = fresh()
-        for (pose in listOf(LensPose.STRAIGHT, LensPose.SLIGHT_LEFT, LensPose.MORE_LEFT, LensPose.SLIGHT_RIGHT)) {
-            s = s.copy(photos = s.photos + (pose to photo(pose)))
-            assertFalse(s.allDone)
-            assertFalse("upload needs every angle", s.requiredDone)
-        }
-        assertEquals(LensPose.MORE_RIGHT, s.target)
-        s = s.copy(photos = s.photos + (LensPose.MORE_RIGHT to photo(LensPose.MORE_RIGHT)))
+        assertEquals(LensPose.STRAIGHT, s.target)
+        s = s.copy(photos = s.photos + (LensPose.STRAIGHT to photo(LensPose.STRAIGHT)))
+        assertEquals(LensPose.SLIGHT_LEFT, s.target)
+        assertFalse(s.requiredDone)
+        s = s.copy(photos = s.photos + (LensPose.SLIGHT_LEFT to photo(LensPose.SLIGHT_LEFT)))
+        assertEquals(LensPose.SLIGHT_RIGHT, s.target)
+        assertFalse("upload needs all 3 photos", s.requiredDone)
+        s = s.copy(photos = s.photos + (LensPose.SLIGHT_RIGHT to photo(LensPose.SLIGHT_RIGHT)))
         assertTrue(s.requiredDone)
         assertTrue(s.allDone)
         assertNull(s.target)
@@ -37,10 +38,27 @@ class LensFullSessionPosesTest {
     }
 
     @Test
-    fun skipDoesNothingBecauseEveryPoseIsMandatory() {
+    fun theThirdPhotoOpensTheReview() {
         val vm = LensEnrollViewModel()
         vm.init(0, false, null)
-        vm.skip(LensPose.MORE_LEFT)
-        assertTrue(LensPose.MORE_LEFT in vm.state.value.pending)
+        for (pose in LensPose.guidedOrder) vm.onCaptured(photo(pose))
+        assertTrue(vm.state.value.reviewing)
+        assertEquals(3, vm.state.value.photos.size)
+    }
+
+    @Test
+    fun skipDoesNothingBecauseEveryPhotoIsMandatory() {
+        val vm = LensEnrollViewModel()
+        vm.init(0, false, null)
+        vm.skip(LensPose.SLIGHT_LEFT)
+        assertTrue(LensPose.SLIGHT_LEFT in vm.state.value.pending)
+    }
+
+    @Test
+    fun anOldSideViewCanStillBeRetakenOnItsOwn() {
+        val vm = LensEnrollViewModel()
+        vm.init(5, false, LensPose.MORE_LEFT)
+        assertEquals(LensPose.MORE_LEFT, vm.state.value.target)
+        assertEquals(setOf(LensPose.MORE_LEFT), vm.state.value.pending)
     }
 }

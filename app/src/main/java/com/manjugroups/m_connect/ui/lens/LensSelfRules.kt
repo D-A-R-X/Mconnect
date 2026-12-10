@@ -109,13 +109,13 @@ object LensSelfRules {
     fun taskCard(task: Task?, grant: LensReenrollGrant?): TaskCard? = when (task) {
         Task.ENROLL -> TaskCard(
             title = "Enroll your face for Lens",
-            body = "A one-time step: record a short head turn so the office cameras can recognise you.",
+            body = "A one-time step: take 3 photos of your face (straight, left and right) so the office cameras can recognise you.",
             action = "Enroll now",
         )
         Task.REENROLL -> TaskCard(
             title = "Re-enroll your face photos",
             body = if (grant?.all == true) {
-                "Your admin enabled a fresh enrollment. Record the head turn again."
+                "Your admin enabled a fresh enrollment. Take your 3 photos again."
             } else {
                 "Your admin asked you to retake: ${scopeLabel(grant?.all, grant?.poses)}."
             },

@@ -41,19 +41,23 @@ data class LensLiveState(
     val yaw: Float,
     val faceFound: Boolean,
     val still: Boolean,
-    /** A good frame for this pose is being held (ring segment fills). */
+    /** The shutter is ready for this pose (a good, still frame is held). */
     val holding: LensPose?,
     /** One-line readout of what the detector sees (shown in the Lens Test build). */
     val debug: String? = null,
     /** Pose being asked for and its progress 0..1: turning (0..0.75) then the still hold (0.75..1). */
     val target: LensPose? = null,
     val progress: Float = 0f,
+    /** A good frame of [target] is fresh: the shutter button is enabled. */
+    val ready: Boolean = false,
 )
 
 /**
  * The on-device capture pipeline (camera analysis thread):
  * ML Kit face detection → geometry/expression checks → motion detector →
- * light and sharpness on the face pixels → best still frame per pose → JPEG.
+ * light and sharpness on the face pixels → latest good still frame of the pose
+ * asked for → JPEG when the person taps the shutter ([requestShot]). Nothing is
+ * captured automatically (10 Dec, user: people take their own 3 photos).
  */
 class LensCaptureEngine(
     private val listener: Listener,
@@ -83,7 +87,11 @@ class LensCaptureEngine(
     }
 
     private val motion = LensMotionTracker()
-    private val selector = LensBestFrameSelector<Frame>()
+    /** Latest frame of [pose] that passed every check, for the shutter. */
+    private class Ready(val pose: LensPose, val score: Double, val at: Long, val frame: Frame)
+
+    @Volatile private var ready: Ready? = null
+    @Volatile private var shotRequested = false
     /** When a pose first had a still, well-framed face (relaxes sharpness later). */
     private val goodSince = mutableMapOf<LensPose, Long>()
     private var lastFrameAt = 0L
@@ -110,14 +118,23 @@ class LensCaptureEngine(
     /** Camera switched: drop the stillness history and any half-held frames. */
     fun resetPoseState() {
         motion.reset()
-        selector.reset()
+        ready = null
+        shotRequested = false
         goodSince.clear()
     }
 
     fun resetPose(pose: LensPose) {
-        selector.clear(pose)
+        if (ready?.pose == pose) ready = null
+        shotRequested = false
         goodSince.remove(pose)
     }
+
+    /** Shutter tapped: the next analysed frame takes the held good frame. */
+    fun requestShot() {
+        shotRequested = true
+    }
+
+    private fun fresh(r: Ready?, now: Long): Boolean = r != null && now - r.at <= READY_FRESH_MS
 
     fun close() {
         closed = true
@@ -153,18 +170,25 @@ class LensCaptureEngine(
             val sample = if (raw.faceCount == 1) raw.copy(yaw = smoothYaw ?: raw.yaw) else raw
             val geometry = LensCapturePolicy.geometryHint(sample)
             val wanted = pending
-            val askedNow = LensPose.guidedOrder.firstOrNull { it in wanted }
+            val askedNow = LensPose.allOrder.firstOrNull { it in wanted }
             val pose = if (geometry == null) LensCapturePolicy.poseFor(sample.yaw, askedNow) else null
 
             // Only the pose being asked for (guided order) can capture, and only
             // from a head angle clearly different from the photos already taken.
-            val target = LensPose.guidedOrder.firstOrNull { it in wanted }
+            val target = LensPose.allOrder.firstOrNull { it in wanted }
             val taken = takenYaw.filterKeys { it !in wanted }
             var hint: LensHint? = geometry
             if (hint == null && pose != null && target != null && pose != target &&
                 target != LensPose.STRAIGHT && pose == target.mirror()
             ) {
                 hint = LensHint.TURN_OTHER_WAY
+            }
+            // Turned past a small left/right turn: say so (no pose fits there).
+            if (hint == null && pose == null && sample.faceCount == 1 && target != null &&
+                target != LensPose.STRAIGHT && target !in LensPose.legacy &&
+                kotlin.math.abs(sample.yaw) > LensCapturePolicy.SLIGHT_CAPTURE_MAX
+            ) {
+                hint = LensHint.TURN_LESS
             }
             if (hint == null && pose != null && pose == target &&
                 LensCapturePolicy.distinctEnough(sample.yaw, taken, pose)
@@ -184,37 +208,39 @@ class LensCaptureEngine(
                         hint = LensCapturePolicy.pixelHint(pose, stats, relaxed)
                         if (hint == null) {
                             val score = LensCapturePolicy.score(pose, sample, stats)
-                            selector.offer(pose, score, now, Frame(bitmap, Rect(face.boundingBox), sample.yaw, others))
+                            ready = Ready(pose, score, now, Frame(bitmap, Rect(face.boundingBox), sample.yaw, others))
                         }
                     }
                 }
             }
 
-            // Poses whose hold window ended: encode and hand over.
-            for (candidate in selector.ripe(now)) {
-                selector.take(candidate.pose) ?: continue
-                goodSince.remove(candidate.pose)
-                if (candidate.pose !in pending) continue
-                takenYaw[candidate.pose] = candidate.frame.yaw
-                val photo = encodeFaceCrop(candidate.frame) ?: continue
-                listener.onCaptured(
-                    LensCapturedPhoto(
-                        pose = candidate.pose,
-                        jpeg = photo.jpeg,
-                        score = candidate.score,
-                        width = photo.width,
-                        height = photo.height,
-                        faceWidthPx = photo.faceWidth,
-                    ),
-                )
+            // Shutter: take the held good frame of the pose being asked for.
+            if (shotRequested) {
+                shotRequested = false
+                val shot = ready
+                if (shot != null && fresh(shot, now) && shot.pose == target && shot.pose in pending) {
+                    ready = null
+                    goodSince.remove(shot.pose)
+                    takenYaw[shot.pose] = shot.frame.yaw
+                    encodeFaceCrop(shot.frame)?.let { photo ->
+                        listener.onCaptured(
+                            LensCapturedPhoto(
+                                pose = shot.pose,
+                                jpeg = photo.jpeg,
+                                score = shot.score,
+                                width = photo.width,
+                                height = photo.height,
+                                faceWidthPx = photo.faceWidth,
+                            ),
+                        )
+                    }
+                }
             }
 
-            val holding = LensPose.guidedOrder.firstOrNull { it in pending && selector.candidate(it) != null }
+            val heldNow = ready?.takeIf { fresh(it, now) && it.pose == target && it.pose in pending }
+            val holding = heldNow?.pose
             val turn = if (target != null && sample.faceCount == 1) LensCapturePolicy.turnProgress(target, sample.yaw) else 0f
-            val held = target?.let { selector.candidate(it) }?.let {
-                ((now - it.openedAt).toFloat() / selector.holdMs).coerceIn(0f, 1f)
-            }
-            val progress = if (held != null) 0.75f + 0.25f * held else 0.75f * turn
+            val progress = if (heldNow != null) 1f else 0.75f * turn
             frameLog?.let { f ->
                 runCatching {
                     f.appendText("${now} target=${target?.key} hint=${hint ?: "ok"} pose=${pose?.key} rawYaw=${"%.1f".format(raw.yaw)} prog=${"%.2f".format(progress)} ${debugLine(sample, still, lastStats).replace('\n', ' ')}\n")
@@ -235,6 +261,7 @@ class LensCaptureEngine(
                     debug = debugLine(sample, still, lastStats),
                     target = target,
                     progress = progress,
+                    ready = heldNow != null,
                 ),
             )
         } finally {
@@ -419,5 +446,7 @@ class LensCaptureEngine(
         private const val MASK_GRAY = 0xFF808080.toInt()
         /** After this long in a good still pose, accept a slightly softer frame. */
         private const val RELAX_AFTER_MS = 1_500L
+        /** A held good frame stays usable for the shutter this long. */
+        private const val READY_FRESH_MS = 900L
     }
 }

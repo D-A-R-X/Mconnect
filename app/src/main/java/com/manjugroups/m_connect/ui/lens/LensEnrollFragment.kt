@@ -50,10 +50,10 @@ import java.util.concurrent.Executors
 /**
  * Lens face enrollment for one staff member.
  *
- * Capture mode: front camera with on-device face detection. The person is
- * guided through straight → left → right head turns; each pose is captured
- * automatically from the sharpest still frame (no shutter button).
- * Review mode: the 3–5 photos, retake any pose, optional Replace, upload.
+ * Capture mode: camera with on-device face detection. The person takes 3
+ * photos themselves: straight → left → right. The shutter button is enabled
+ * only while the face passes every check for the pose asked for (10 Dec, user).
+ * Review mode: the 3 photos, retake any pose, optional Replace, upload.
  */
 class LensEnrollFragment : Fragment() {
 
@@ -141,6 +141,11 @@ class LensEnrollFragment : Fragment() {
         binding.btnLensClose.setOnClickListener { confirmLeave() }
         binding.btnLensReviewClose.setOnClickListener { confirmLeave() }
         binding.btnLensReview.setOnClickListener { viewModel.review() }
+        binding.btnLensShutter.setOnClickListener {
+            val l = live.value
+            val s = viewModel.state.value
+            if (l?.ready == true && l.target == s.target) engine?.requestShot()
+        }
         binding.btnLensSkip.setOnClickListener { viewModel.state.value.target?.let(viewModel::skip) }
         binding.btnLensRecordAgain.setOnClickListener { viewModel.recordAgain() }
         binding.swLensReplace.setOnCheckedChangeListener { _, checked -> viewModel.setReplace(checked) }
@@ -276,6 +281,7 @@ class LensEnrollFragment : Fragment() {
         b.btnLensReview.isEnabled = state.photos.isNotEmpty() && state.retakeOnly == null
         b.btnLensReview.isVisible = state.retakeOnly == null && state.single == null
         val target = state.target
+        b.btnLensShutter.isVisible = target != null
         b.btnLensSkip.isVisible = target != null && !target.required && state.retakeOnly == null && state.single == null
 
         paintSegments(state, live.value)
@@ -336,6 +342,8 @@ class LensEnrollFragment : Fragment() {
         val vm = viewModel.state.value
         if (vm.reviewing) return
         renderDebug(state)
+        val ready = state?.ready == true && state.target == vm.target
+        renderShutter(ready)
         val hint = stableHint(
             when {
                 state == null -> null
@@ -343,8 +351,9 @@ class LensEnrollFragment : Fragment() {
                 else -> state.hint
             },
         )
-        if (hint != null) {
-            if (b.tvLensHint.text != hint.text) b.tvLensHint.text = hint.text
+        val hintText = if (ready) getString(R.string.lens_ready_tap) else hint?.text
+        if (hintText != null) {
+            if (b.tvLensHint.text != hintText) b.tvLensHint.text = hintText
             b.tvLensHint.visibility = View.VISIBLE
         } else {
             b.tvLensHint.visibility = View.INVISIBLE
@@ -352,6 +361,17 @@ class LensEnrollFragment : Fragment() {
         paintSegments(vm, state)
         b.lensGuide.setProgress(state?.target, state?.progress ?: 0f)
         renderPrompt(vm.target, state)
+    }
+
+    /** Shutter: green and tappable while a good frame is held, dim grey otherwise. */
+    private fun renderShutter(ready: Boolean) {
+        val b = _binding ?: return
+        if (b.btnLensShutter.isEnabled == ready && b.btnLensShutter.tag == ready) return
+        b.btnLensShutter.tag = ready
+        b.btnLensShutter.isEnabled = ready
+        b.btnLensShutter.alpha = if (ready) 1f else 0.45f
+        b.vLensShutterInner.backgroundTintList =
+            android.content.res.ColorStateList.valueOf(if (ready) SHUTTER_READY else android.graphics.Color.WHITE)
     }
 
     /** Ring segments from the captured set plus the pose being held right now. */
@@ -751,6 +771,8 @@ class LensEnrollFragment : Fragment() {
 
     companion object {
         const val RESULT_KEY = "lens_enrolled"
+        /** Shutter colour when a photo can be taken (same green as the chat camera). */
+        private val SHUTTER_READY = 0xFF38A612.toInt()
         private const val ARG_STAFF_ID = "staffId"
         private const val ARG_NAME = "name"
         private const val ARG_CODE = "employeeCode"

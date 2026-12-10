@@ -315,7 +315,8 @@ class LensCapturesFragment : Fragment() {
     private fun renderGrid(state: LensCapturesUiState, busy: Boolean) {
         val b = _binding ?: return
         val grid = b.lensCapGrid
-        val poses = LensPose.guidedOrder
+        // The 3 photos a new enrollment takes, plus old side views that still exist.
+        val poses = LensPose.guidedOrder + LensPose.legacy.filter { state.photoFor(it) != null }
         if (grid.childCount != poses.size) {
             grid.removeAllViews()
             val gap = (8 * resources.displayMetrics.density).toInt()
@@ -335,7 +336,7 @@ class LensCapturesFragment : Fragment() {
         poses.forEachIndexed { index, pose ->
             val item = ItemLensCaptureBinding.bind(grid.getChildAt(index))
             val photo = state.photoFor(pose)
-            item.tvLensCapPose.text = if (pose.required) pose.label else "${pose.label} · ${getString(R.string.lens_optional)}"
+            item.tvLensCapPose.text = if (pose.required || pose in LensPose.legacy) pose.label else "${pose.label} · ${getString(R.string.lens_optional)}"
             val inLens = photo?.lensStatus == "enrolled"
             item.tvLensCapState.text = when {
                 photo == null -> getString(R.string.lens_captures_none)

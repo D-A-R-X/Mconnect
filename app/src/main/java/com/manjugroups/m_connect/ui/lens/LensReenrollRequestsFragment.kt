@@ -304,7 +304,7 @@ class LensReenrollRequestsFragment : Fragment() {
             }
             row.removeAllViews()
             val asked = LensSelfRules.highlightedPoses(item.all, item.poses)
-            val ordered = LensPose.guidedOrder.mapNotNull { pose -> saved.firstOrNull { it.pose == pose.key }?.let { pose to it } }
+            val ordered = LensPose.allOrder.mapNotNull { pose -> saved.firstOrNull { it.pose == pose.key }?.let { pose to it } }
             b.lensReqPhotoScroll.isVisible = ordered.isNotEmpty()
             b.tvLensReqNoPhotos.isVisible = ordered.isEmpty()
             val dp = ctx.resources.displayMetrics.density
