@@ -55,8 +55,12 @@ class LensGateFragment : Fragment() {
         childFragmentManager.addOnBackStackChangedListener {
             val capturing = childFragmentManager.backStackEntryCount > 0
             _binding?.gateChild?.isVisible = capturing
-            // Back from the capture: the host may now lift the gate (task done).
-            if (!capturing) host()?.evaluate()
+            // Back from the capture: re-check /api/lens/me (parity with iOS onDismiss)
+            // and let the host lift the gate once the task is done.
+            if (!capturing) {
+                refreshNow()
+                host()?.evaluate()
+            }
         }
         // A capture saved photos: ask the server again, a few times (the first
         // answer can race the save). The gate lifts when the task is gone.

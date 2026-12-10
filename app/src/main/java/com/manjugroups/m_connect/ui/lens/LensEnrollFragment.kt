@@ -147,7 +147,10 @@ class LensEnrollFragment : Fragment() {
             if (l?.ready == true && l.target == s.target) engine?.requestShot()
         }
         binding.btnLensSkip.setOnClickListener { viewModel.state.value.target?.let(viewModel::skip) }
-        binding.btnLensRecordAgain.setOnClickListener { viewModel.recordAgain() }
+        binding.btnLensRecordAgain.setOnClickListener {
+            enrolled = false
+            viewModel.recordAgain()
+        }
         binding.swLensReplace.setOnCheckedChangeListener { _, checked -> viewModel.setReplace(checked) }
         binding.btnLensUpload.setOnClickListener { onUploadClicked() }
         binding.btnLensSwitchCamera.setOnClickListener { switchCamera() }
@@ -635,7 +638,10 @@ class LensEnrollFragment : Fragment() {
             item.tvLensPoseEmpty.isVisible = photo == null
             item.btnLensPoseRetake.isEnabled = !locked
             item.btnLensPoseRetake.text = if (photo == null) getString(R.string.lens_capture_pose) else getString(R.string.lens_retake)
-            item.btnLensPoseRetake.setOnClickListener { viewModel.retake(pose) }
+            item.btnLensPoseRetake.setOnClickListener {
+                enrolled = false
+                viewModel.retake(pose)
+            }
             bindThumb(item, pose, photo)
         }
     }
@@ -692,11 +698,20 @@ class LensEnrollFragment : Fragment() {
         val failed = s.upload as? LensUploadState.Failed
         when {
             succeeded(s) -> finish()
-            done != null -> viewModel.recordAgain()
+            done != null -> {
+                enrolled = false
+                viewModel.recordAgain()
+            }
             failed != null && LensErrors.savedForLater(failed.outcome) -> finish()
             failed?.outcome?.action == LensErrors.Action.CONTACT_ADMIN -> finish()
-            failed?.outcome?.action == LensErrors.Action.RETAKE -> viewModel.recordAgain()
-            else -> viewModel.upload(session.bearerToken, staffId)
+            failed?.outcome?.action == LensErrors.Action.RETAKE -> {
+                enrolled = false
+                viewModel.recordAgain()
+            }
+            else -> {
+                enrolled = false
+                viewModel.upload(session.bearerToken, staffId)
+            }
         }
     }
 
