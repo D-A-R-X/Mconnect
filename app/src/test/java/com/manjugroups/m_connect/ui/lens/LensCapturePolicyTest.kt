@@ -39,15 +39,14 @@ class LensCapturePolicyTest {
     @Test
     fun yawMapsToTheDocumentedBuckets() {
         assertEquals(LensPose.STRAIGHT, LensCapturePolicy.poseFor(0f))
-        assertEquals(LensPose.STRAIGHT, LensCapturePolicy.poseFor(-5f))
-        assertNull("between straight and slight", LensCapturePolicy.poseFor(7f))
-        assertEquals(LensPose.SLIGHT_LEFT, LensCapturePolicy.poseFor(15f))
+        assertEquals(LensPose.STRAIGHT, LensCapturePolicy.poseFor(-8f))
+        assertNull("between straight and a turn", LensCapturePolicy.poseFor(10f))
+        assertEquals(LensPose.SLIGHT_LEFT, LensCapturePolicy.poseFor(12f))
         assertEquals(LensPose.SLIGHT_RIGHT, LensCapturePolicy.poseFor(-20f))
-        assertEquals(LensPose.MORE_LEFT, LensCapturePolicy.poseFor(30f))
-        assertEquals(LensPose.MORE_RIGHT, LensCapturePolicy.poseFor(-33f))
-        assertEquals("overlap with slight resolves to slight when nothing is asked", LensPose.SLIGHT_LEFT, LensCapturePolicy.poseFor(25f))
-        assertNull("past 34 degrees is never used", LensCapturePolicy.poseFor(36f))
-        assertNull("gap between straight and slight", LensCapturePolicy.poseFor(12f))
+        assertEquals(LensPose.SLIGHT_LEFT, LensCapturePolicy.poseFor(30f))
+        assertNull("a bigger turn is not a new pose", LensCapturePolicy.poseFor(32f))
+        assertNull(LensCapturePolicy.poseFor(-33f))
+        assertEquals("an old side view being retaken still fits", LensPose.MORE_LEFT, LensCapturePolicy.poseFor(32f, LensPose.MORE_LEFT))
         assertNull(LensCapturePolicy.poseFor(-55f))
     }
 
@@ -62,10 +61,14 @@ class LensCapturePolicyTest {
     }
 
     @Test
-    fun allFivePosesAreMandatory() {
-        assertEquals(LensPose.entries.toSet(), LensPose.required.toSet())
-        assertEquals(LensPose.STRAIGHT, LensPose.guidedOrder.first())
+    fun straightLeftAndRightAreTheMandatoryPhotos() {
+        assertEquals(listOf(LensPose.STRAIGHT, LensPose.SLIGHT_LEFT, LensPose.SLIGHT_RIGHT), LensPose.guidedOrder)
+        assertEquals(LensPose.guidedOrder.toSet(), LensPose.required.toSet())
+        assertEquals("Left", LensPose.SLIGHT_LEFT.label)
+        assertEquals("Right", LensPose.SLIGHT_RIGHT.label)
+        assertEquals(LensPose.entries.toSet(), LensPose.allOrder.toSet())
         assertEquals(LensPose.SLIGHT_LEFT, LensPose.fromKey("slight_left"))
+        assertEquals("old saved photos still map", LensPose.MORE_RIGHT, LensPose.fromKey("more_right"))
         assertNull(LensPose.fromKey("side"))
     }
 

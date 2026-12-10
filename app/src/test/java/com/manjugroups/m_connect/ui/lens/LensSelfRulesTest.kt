@@ -87,7 +87,7 @@ class LensSelfRulesTest {
         assertFalse(a.enrollFirstTime)
         assertTrue(a.retakePoses.isEmpty())
         assertFalse(a.canRequest)
-        assertEquals(LensPose.entries.toSet(), LensSelfRules.grantedPoses(grant))
+        assertEquals("all photos = the 3 photos the app takes", LensPose.guidedOrder.toSet(), LensSelfRules.grantedPoses(grant))
     }
 
     @Test
@@ -95,7 +95,7 @@ class LensSelfRulesTest {
         val grant = LensReenrollGrant(grantId = "g", all = false, poses = listOf("slight_left", "more_right", "bogus"))
         val a = LensSelfRules.selfActions(LensSelfRules.Task.REENROLL, grant, null, photos)
         assertFalse(a.reenrollAll)
-        assertEquals(setOf(LensPose.SLIGHT_LEFT, LensPose.MORE_RIGHT), a.retakePoses)
+        assertEquals("old more_* side views are never retaken", setOf(LensPose.SLIGHT_LEFT), a.retakePoses)
         assertFalse(a.canRequest)
         // A grant outranks a stale "enroll" task: never a second first-enrollment.
         assertFalse(LensSelfRules.selfActions(LensSelfRules.Task.ENROLL, grant, null, photos).enrollFirstTime)
@@ -125,11 +125,20 @@ class LensSelfRulesTest {
     @Test
     fun scopeAndHomeCard() {
         assertEquals("All photos", LensSelfRules.scopeLabel(true, listOf("straight")))
-        assertEquals("Straight, Slight left", LensSelfRules.scopeLabel(false, listOf("straight", "slight_left")))
+        assertEquals("Straight, Left", LensSelfRules.scopeLabel(false, listOf("straight", "slight_left")))
         assertNull(LensSelfRules.taskCard(null, null))
         assertEquals("Enroll your face for Lens", LensSelfRules.taskCard(LensSelfRules.Task.ENROLL, null)?.title)
         val card = LensSelfRules.taskCard(LensSelfRules.Task.REENROLL, LensReenrollGrant(all = false, poses = listOf("more_left")))
         assertEquals("Re-enroll your face photos", card?.title)
         assertTrue(card!!.body.contains("More left"))
+    }
+
+    @Test
+    fun aGrantForOnlyOldSideViewsLeavesNothingToTake() {
+        val grant = LensReenrollGrant(grantId = "g", all = false, poses = listOf("more_left", "more_right"))
+        assertTrue(LensSelfRules.grantedPoses(grant).isEmpty())
+        val a = LensSelfRules.selfActions(LensSelfRules.Task.REENROLL, grant, null, photos)
+        assertTrue(a.retakePoses.isEmpty())
+        assertFalse(a.reenrollAll)
     }
 }

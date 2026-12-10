@@ -161,7 +161,7 @@ class LensEnrollViewModel : ViewModel() {
         viewModelScope.launch {
             try {
                 val photos = withContext(Dispatchers.Default) {
-                    LensPose.guidedOrder.mapNotNull { pose ->
+                    LensPose.allOrder.mapNotNull { pose ->
                         val p = s.photos[pose] ?: return@mapNotNull null
                         LensEnrollPhoto(
                             pose = pose.key,

@@ -41,11 +41,15 @@ object LensSelfRules {
         else -> null
     }
 
-    /** Poses an open grant lets the staff member retake (every pose when [LensReenrollGrant.all]). */
+    /**
+     * Poses an open grant lets the staff member retake: the 3 photos the app
+     * takes (straight, left, right). Old more_* side views are never retaken
+     * (10 Dec, same as iPhone); a grant naming only those leaves nothing to take.
+     */
     fun grantedPoses(grant: LensReenrollGrant?): Set<LensPose> {
         if (grant == null) return emptySet()
-        if (grant.all == true) return LensPose.entries.toSet()
-        return grant.poses.orEmpty().mapNotNull { LensPose.fromKey(it) }.toSet()
+        if (grant.all == true) return LensPose.guidedOrder.toSet()
+        return grant.poses.orEmpty().mapNotNull { LensPose.fromKey(it) }.filter { it in LensPose.guidedOrder }.toSet()
     }
 
     /** What the self screen offers, from the server's view of the signed-in staff member. */
@@ -109,13 +113,13 @@ object LensSelfRules {
     fun taskCard(task: Task?, grant: LensReenrollGrant?): TaskCard? = when (task) {
         Task.ENROLL -> TaskCard(
             title = "Enroll your face for Lens",
-            body = "A one-time step: record a short head turn so the office cameras can recognise you.",
+            body = "A one-time step: take 3 photos of your face (straight, left and right) so the office cameras can recognise you.",
             action = "Enroll now",
         )
         Task.REENROLL -> TaskCard(
             title = "Re-enroll your face photos",
             body = if (grant?.all == true) {
-                "Your admin enabled a fresh enrollment. Record the head turn again."
+                "Your admin enabled a fresh enrollment. Take your 3 photos again."
             } else {
                 "Your admin asked you to retake: ${scopeLabel(grant?.all, grant?.poses)}."
             },

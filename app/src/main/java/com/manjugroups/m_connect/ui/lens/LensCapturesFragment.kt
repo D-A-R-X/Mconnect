@@ -315,7 +315,8 @@ class LensCapturesFragment : Fragment() {
     private fun renderGrid(state: LensCapturesUiState, busy: Boolean) {
         val b = _binding ?: return
         val grid = b.lensCapGrid
-        val poses = LensPose.guidedOrder
+        // The 3 photos a new enrollment takes, plus old side views that still exist.
+        val poses = LensPose.guidedOrder + LensPose.legacy.filter { state.photoFor(it) != null }
         if (grid.childCount != poses.size) {
             grid.removeAllViews()
             val gap = (8 * resources.displayMetrics.density).toInt()
@@ -335,7 +336,7 @@ class LensCapturesFragment : Fragment() {
         poses.forEachIndexed { index, pose ->
             val item = ItemLensCaptureBinding.bind(grid.getChildAt(index))
             val photo = state.photoFor(pose)
-            item.tvLensCapPose.text = if (pose.required) pose.label else "${pose.label} · ${getString(R.string.lens_optional)}"
+            item.tvLensCapPose.text = if (pose.required || pose in LensPose.legacy) pose.label else "${pose.label} · ${getString(R.string.lens_optional)}"
             val inLens = photo?.lensStatus == "enrolled"
             item.tvLensCapState.text = when {
                 photo == null -> getString(R.string.lens_captures_none)
@@ -380,7 +381,9 @@ class LensCapturesFragment : Fragment() {
             // Managers: an EMPTY optional side view offers no Capture. Lens refuses
             // the extreme angle, so the button was a dead end (3 required angles
             // already enrol the person). An existing optional photo can still be retaken.
-            val canRetake = if (selfMode) pose in selfActions!!.retakePoses else true
+            // Old more_* side views: view and delete only, never retaken (same as iPhone).
+            val canRetake = pose in LensPose.guidedOrder &&
+                (if (selfMode) pose in selfActions!!.retakePoses else true)
             item.btnLensCapRetake.isVisible = canRetake
             item.btnLensCapRetake.text = getString(if (photo == null) R.string.lens_capture_pose else R.string.lens_retake)
             item.btnLensCapRetake.isEnabled = !busy && state.loaded
