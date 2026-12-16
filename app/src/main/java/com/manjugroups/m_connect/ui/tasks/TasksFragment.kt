@@ -318,8 +318,9 @@ class TasksFragment : Fragment() {
             }
             priority.backgroundTintList = android.content.res.ColorStateList.valueOf(Color.parseColor(priorityColor))
 
-            val attendeesContainer = row.findViewById<LinearLayout>(R.id.attendeesContainer)
-            populateDummyAvatars(attendeesContainer)
+            // A PM task has one assignee — the viewer, on My Tasks — so there is
+            // no team to show. The row used to load stock photos + a fixed "+3".
+            row.findViewById<LinearLayout>(R.id.attendeesContainer).visibility = View.GONE
 
             row.setOnClickListener { openDetail(task) }
             return row
@@ -346,97 +347,5 @@ class TasksFragment : Fragment() {
         parentFragmentManager.pushDetail(fragment)
     }
 
-    private fun getDummyTasksList(): List<TaskData> {
-        return listOf(
-            TaskData(
-                id = "dummy_task_1",
-                name = "Electrical Conduit Work",
-                projectName = "Manju Emerald",
-                priority = "high",
-                progress = 60,
-                status = "in-progress",
-                endDate = "2026-05-05"
-            ),
-            TaskData(
-                id = "dummy_task_2",
-                name = "Electrical Conduit Work",
-                projectName = "Manju Emerald",
-                priority = "medium",
-                progress = 100,
-                status = "completed",
-                endDate = "2026-05-05"
-            ),
-            TaskData(
-                id = "dummy_task_3",
-                name = "Electrical Conduit Work",
-                projectName = "Manju Emerald",
-                priority = "medium",
-                progress = 100,
-                status = "completed",
-                endDate = "2026-05-05"
-            )
-        )
-    }
 
-    private fun populateDummyAvatars(container: LinearLayout) {
-        container.removeAllViews()
-        val context = container.context
-        val density = context.resources.displayMetrics.density
-
-        // Real mock profile photos
-        val avatarUrls = listOf(
-            "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=100&q=80",
-            "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=100&q=80",
-            "https://images.unsplash.com/photo-1500648767791-00dcc994a43e?auto=format&fit=crop&w=100&q=80"
-        )
-
-        for (i in 0 until 3) {
-            val frame = android.widget.FrameLayout(context)
-            val size = (24 * density).toInt()
-            val lp = LinearLayout.LayoutParams(size, size)
-            if (i > 0) {
-                lp.marginStart = (-8 * density).toInt()
-            }
-            frame.layoutParams = lp
-
-            val card = com.google.android.material.card.MaterialCardView(context).apply {
-                radius = 12 * density
-                strokeColor = Color.WHITE
-                strokeWidth = (1.5 * density).toInt()
-                cardElevation = 0f
-                preventCornerOverlap = false
-                useCompatPadding = false
-            }
-
-            val iv = ImageView(context).apply {
-                scaleType = ImageView.ScaleType.CENTER_CROP
-                load(avatarUrls[i]) {
-                    transformations(CircleCropTransformation())
-                    placeholder(R.drawable.bg_attendance_avatar_placeholder)
-                    error(R.drawable.bg_attendance_avatar_placeholder)
-                }
-            }
-            card.addView(iv)
-            frame.addView(card)
-            container.addView(frame)
-        }
-
-        val tv = TextView(context).apply {
-            text = "+3"
-            textSize = 10f
-            setTextColor(Color.parseColor("#475467"))
-            androidx.core.content.res.ResourcesCompat.getFont(context, R.font.inter_medium)?.let {
-                typeface = it
-            }
-            val lp = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                marginStart = (4 * density).toInt()
-                gravity = android.view.Gravity.CENTER_VERTICAL
-            }
-            layoutParams = lp
-        }
-        container.addView(tv)
-    }
 }

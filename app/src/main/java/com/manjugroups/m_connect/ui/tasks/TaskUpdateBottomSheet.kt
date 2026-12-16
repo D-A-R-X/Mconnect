@@ -48,6 +48,7 @@ import java.util.TimeZone
 import com.manjugroups.m_connect.ui.common.showOnce
 import com.manjugroups.m_connect.ui.common.ImagePreviewDialog
 import com.manjugroups.m_connect.ui.common.AppToast
+import com.manjugroups.m_connect.ui.common.ButtonLoader
 import com.manjugroups.m_connect.ui.chat.CustomCameraBottomSheet
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 
@@ -373,7 +374,13 @@ class TaskUpdateBottomSheet : BottomSheetDialogFragment() {
 
     private fun performUpdate() {
         if (taskId.isBlank()) return
-        submitBtn?.isEnabled = false
+        if (submitBtn?.let { ButtonLoader.isLoading(it) } == true) return
+        // Spinner on "Update It" until the save finishes; the sheet can't be
+        // swiped away mid-save (photos upload first, then progress is saved —
+        // leaving early used to drop the whole update, so the card stayed 0%).
+        submitBtn?.let { ButtonLoader.start(it, if (pendingPhotos.isEmpty()) "Updating" else "Uploading photos") }
+        isCancelable = false
+        cancelBtn?.isEnabled = false
         errorText?.visibility = View.GONE
 
         val todayActual = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
@@ -396,6 +403,7 @@ class TaskUpdateBottomSheet : BottomSheetDialogFragment() {
                     }.awaitAll().filterNotNull()
                 }
                 val allImages = existingPhotos + uploaded
+                submitBtn?.let { ButtonLoader.start(it, "Updating") }
 
                 // 2) Patch the task. Don't include `todaysUpdate` /
                 //    `blocker` / `tomorrowsPlan` in the patch — those
@@ -411,7 +419,7 @@ class TaskUpdateBottomSheet : BottomSheetDialogFragment() {
                     ),
                 )
                 if (!patchResp.success) {
-                    submitBtn?.isEnabled = true
+                    stopSubmitting()
                     showError(patchResp.error ?: "Failed to update task")
                     return@launch
                 }
@@ -449,8 +457,10 @@ class TaskUpdateBottomSheet : BottomSheetDialogFragment() {
 
                 setFragmentResult(RESULT_KEY, bundleOf(KEY_UPDATED to true))
                 dismissAllowingStateLoss()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
-                submitBtn?.isEnabled = true
+                stopSubmitting()
                 showError("Network error: ${e.message ?: "unknown"}")
             }
         }
@@ -542,6 +552,13 @@ class TaskUpdateBottomSheet : BottomSheetDialogFragment() {
             }
         })
         camera.show(childFragmentManager, "task_update_camera")
+    }
+
+    /** Undo the submitting state so the user can fix and retry. */
+    private fun stopSubmitting() {
+        submitBtn?.let { ButtonLoader.stop(it) }
+        isCancelable = true
+        cancelBtn?.isEnabled = true
     }
 
     private fun showError(message: String) {
