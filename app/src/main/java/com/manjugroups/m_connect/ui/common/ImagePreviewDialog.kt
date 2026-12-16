@@ -25,7 +25,12 @@ import com.manjugroups.m_connect.R
  */
 object ImagePreviewDialog {
 
-    fun show(context: Context, imageUrl: String) {
+    /**
+     * @param onRemove when non-null, a "Remove photo" button is shown at the
+     *   bottom; tapping it closes the preview and calls this. Existing callers
+     *   pass nothing and get the old close-only preview.
+     */
+    fun show(context: Context, imageUrl: String, onRemove: (() -> Unit)? = null) {
         val density = context.resources.displayMetrics.density
         fun px(dp: Float) = (dp * density).toInt()
 
@@ -131,6 +136,35 @@ object ImagePreviewDialog {
             setOnClickListener { dialog.dismiss() }
         }
         root.addView(close)
+
+        if (onRemove != null) {
+            val remove = android.widget.TextView(context).apply {
+                text = context.getString(R.string.image_preview_remove_photo)
+                setTextColor(Color.WHITE)
+                textSize = 15f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                gravity = Gravity.CENTER
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    cornerRadius = px(24f).toFloat()
+                    setColor(Color.parseColor("#D92D20"))
+                }
+                setPadding(px(24f), 0, px(24f), 0)
+                isClickable = true
+                isFocusable = true
+                layoutParams = FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    px(48f),
+                ).apply {
+                    gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+                    bottomMargin = px(40f)
+                }
+                setOnClickListener {
+                    dialog.dismiss()
+                    onRemove()
+                }
+            }
+            root.addView(remove)
+        }
 
         dialog.setContentView(root)
         dialog.show()
