@@ -97,7 +97,23 @@ object UnusedAppRestrictions {
      * it. Some Android 11+ OEM builds omit this screen entirely even though the
      * platform API level normally supports app hibernation.
      */
+    /**
+     * Vivo / iQOO (Funtouch OS / OriginOS, e.g. Vivo Y21) switch "Pause app
+     * activity if unused" OFF for every app and grey the toggle out, yet
+     * getUnusedAppRestrictionsStatus() still answers API_31 ("ON"). The gate
+     * then waits for a DISABLED that never comes and staff are locked out with
+     * nothing they can tap. On these phones there is no setting the user can
+     * change, so treat it like a phone without the setting.
+     */
+    internal fun isOemLockedManufacturer(manufacturer: String?): Boolean {
+        val m = manufacturer?.trim()?.lowercase() ?: return false
+        return m == "vivo" || m == "iqoo"
+    }
+
     fun settingsIntent(context: Context): Intent? {
+        // No usable toggle on these phones: every caller treats null as "this
+        // device has no such setting" (row hidden, gate satisfied, no prompt).
+        if (isOemLockedManufacturer(android.os.Build.MANUFACTURER)) return null
         val intent = runCatching {
             IntentCompat.createManageUnusedAppRestrictionsIntent(
                 context,
