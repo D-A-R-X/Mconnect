@@ -45,4 +45,5 @@
     <string name="cp_send_to_gm">Send to GM</string>
     <string name="cp_create_visit">Create visit</string>
     <string name="back_button_description">Back</string>
+    <string name="image_preview_remove_photo">Remove photo</string>
 </resources>

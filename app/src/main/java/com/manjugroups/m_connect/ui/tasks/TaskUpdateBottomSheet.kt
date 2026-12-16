@@ -1,6 +1,8 @@
 package com.manjugroups.m_connect.ui.tasks
 
+import android.Manifest
 import android.app.Dialog
+import android.content.pm.PackageManager
 import android.content.Context
 import android.graphics.Color
 import android.net.Uri
@@ -15,6 +17,7 @@ import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.core.os.bundleOf
 import androidx.fragment.app.setFragmentResult
 import androidx.fragment.app.setFragmentResultListener
@@ -43,6 +46,10 @@ import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 import com.manjugroups.m_connect.ui.common.showOnce
+import com.manjugroups.m_connect.ui.common.ImagePreviewDialog
+import com.manjugroups.m_connect.ui.common.AppToast
+import com.manjugroups.m_connect.ui.chat.CustomCameraBottomSheet
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 
 /**
  * Sheet for staff to update an assigned task — date, status, progress,
@@ -100,6 +107,17 @@ class TaskUpdateBottomSheet : BottomSheetDialogFragment() {
         if (uris.isNullOrEmpty()) return@registerForActivityResult
         uris.forEach { pendingPhotos.add(it) }
         refreshPhotoStrip()
+    }
+
+    private val cameraPermLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (!isAdded) return@registerForActivityResult
+        if (granted) {
+            openInAppCamera()
+        } else {
+            AppToast.makeText(requireContext(), "Camera permission is required", AppToast.LENGTH_SHORT).show()
+        }
     }
 
     override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
@@ -180,10 +198,7 @@ class TaskUpdateBottomSheet : BottomSheetDialogFragment() {
                 )
             }
         }
-        btnAddPhoto?.setOnClickListener {
-            // GetMultipleContents lets the user shift-pick several at once.
-            photoPicker.launch("image/*")
-        }
+        btnAddPhoto?.setOnClickListener { showPhotoSourceChooser() }
         refreshPhotoStrip()
 
         // ── Status pills — register click handlers BEFORE seeding the
@@ -279,6 +294,13 @@ class TaskUpdateBottomSheet : BottomSheetDialogFragment() {
             }
             cell.addView(iv)
             img.url?.let { iv.load(it) }
+            val previewUrl = img.url?.takeIf { it.isNotBlank() } ?: img.storageId
+            cell.setOnClickListener {
+                ImagePreviewDialog.show(
+                    ctx,
+                    com.manjugroups.m_connect.ui.common.ProfilePhotos.resolve(previewUrl) ?: previewUrl,
+                )
+            }
             strip.addView(cell, strip.childCount - 1)
         }
         pendingPhotos.forEach { uri ->
@@ -293,6 +315,13 @@ class TaskUpdateBottomSheet : BottomSheetDialogFragment() {
                 setImageURI(uri)
             }
             cell.addView(iv)
+            // Tap to check the photo full screen before Submit; Remove drops it.
+            cell.setOnClickListener {
+                ImagePreviewDialog.show(ctx, uri.toString()) {
+                    pendingPhotos.remove(uri)
+                    refreshPhotoStrip()
+                }
+            }
             strip.addView(cell, strip.childCount - 1)
         }
         tvPhotoCount?.text = run {
@@ -465,6 +494,54 @@ class TaskUpdateBottomSheet : BottomSheetDialogFragment() {
         } catch (_: Exception) {
             null
         }
+    }
+
+    /** "+" → Camera or Gallery, like iOS. */
+    private fun showPhotoSourceChooser() {
+        if (!isAdded) return
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle("Add Photo")
+            .setItems(arrayOf("Camera", "Gallery")) { _, which ->
+                when (which) {
+                    0 -> openCameraWithPermission()
+                    // GetMultipleContents lets the user pick several at once.
+                    else -> photoPicker.launch("image/*")
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun openCameraWithPermission() {
+        if (ContextCompat.checkSelfPermission(requireContext(), Manifest.permission.CAMERA) ==
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            openInAppCamera()
+        } else {
+            cameraPermLauncher.launch(Manifest.permission.CAMERA)
+        }
+    }
+
+    /** The app's shared camera (same one Site Expense uses). */
+    private fun openInAppCamera() {
+        if (!isAdded) return
+        val camera = CustomCameraBottomSheet()
+        camera.setListener(object : CustomCameraBottomSheet.CameraResultListener {
+            override fun onMediaCaptured(uri: Uri, isVideo: Boolean) {
+                if (!isAdded) return
+                if (isVideo) {
+                    AppToast.makeText(requireContext(), "Task updates take photos only", AppToast.LENGTH_SHORT).show()
+                    return
+                }
+                pendingPhotos.add(uri)
+                refreshPhotoStrip()
+            }
+
+            override fun onGalleryClicked() {
+                photoPicker.launch("image/*")
+            }
+        })
+        camera.show(childFragmentManager, "task_update_camera")
     }
 
     private fun showError(message: String) {
