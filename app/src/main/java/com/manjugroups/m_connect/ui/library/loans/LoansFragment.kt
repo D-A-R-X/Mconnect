@@ -412,14 +412,10 @@ class LoansFragment : Fragment() {
             }
         }
 
-        // Delete affordance — surfaced on loans so staff can withdraw a
-        // request or retract a record. The design hides it on the active
-        // advance card (the tracker fills the space), so we only show it
-        // on the loan hero, plus the pending hero for both (where withdraw
-        // is the primary action).
+        // Delete affordance — only pending requests can be withdrawn before approval
+        // (matching iOS LoansView and api.loans.cancel).
         binding.btnCancelLoan.visibility =
-            if (loan.isAdvance && loan.status != LoanStatus.PENDING) View.GONE
-            else View.VISIBLE
+            if (loan.status == LoanStatus.PENDING) View.VISIBLE else View.GONE
         binding.btnCancelLoan.setOnClickListener {
             showCancelLoanDialog(loan.id, loan.isAdvance)
         }
@@ -750,12 +746,21 @@ class LoansFragment : Fragment() {
         val token = session.bearerToken
         viewLifecycleOwner.lifecycleScope.launch {
             runCatching { api.cancelLoan(token, com.manjugroups.m_connect.network.IdRequest(loanId)) }
-                .onSuccess {
+                .onSuccess { res ->
+                    if (res.success == false) {
+                        toastSafe(res.error?.takeIf { it.isNotBlank() } ?: "Failed to cancel loan")
+                        return@onSuccess
+                    }
                     toastSafe("Loan cancelled")
                     loadFromApi()
                 }
                 .onFailure { err ->
-                    toastSafe("Failed to cancel loan: ${err.message}")
+                    val msg = if (err is retrofit2.HttpException) {
+                        LoanErrorParser.friendlyMessage(err)
+                    } else {
+                        err.message ?: "Something went wrong"
+                    }
+                    toastSafe("Failed to cancel loan: $msg")
                 }
         }
     }
