@@ -380,9 +380,9 @@
                         android:id="@+id/advanceTrackerLine"
                         android:layout_width="match_parent"
                         android:layout_height="2dp"
-                        android:layout_marginTop="20dp"
+                        android:layout_gravity="center_vertical"
                         android:layout_marginHorizontal="45dp"
-                        android:background="@drawable/bg_line_dashed_green"
+                        android:background="@drawable/bg_line_dashed_pending"
                         android:layerType="software"
                         android:visibility="gone" />
 
@@ -678,7 +678,7 @@
                         android:layout_height="wrap_content"
                         android:orientation="horizontal"
                         android:gravity="center_vertical"
-                        android:paddingHorizontal="32dp"
+                        android:paddingHorizontal="20dp"
                         android:visibility="gone">
 
                         <!-- Step 1: HR -->
@@ -686,10 +686,11 @@
                             android:id="@+id/advanceStepHr"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
+                            android:minHeight="36dp"
                             android:background="@drawable/bg_advance_step_pending"
                             android:orientation="horizontal"
                             android:gravity="center_vertical"
-                            android:paddingHorizontal="16dp"
+                            android:paddingHorizontal="14dp"
                             android:paddingVertical="8dp">
 
                             <ImageView
@@ -703,10 +704,10 @@
                                 android:id="@+id/advanceTextHr"
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
-                                android:layout_marginStart="8dp"
+                                android:layout_marginStart="7dp"
                                 android:fontFamily="@font/inter_semibold"
                                 android:text="HR"
-                                android:textColor="#98A2B3"
+                                android:textColor="#475467"
                                 android:textSize="13sp" />
                         </LinearLayout>
 
@@ -716,15 +717,16 @@
                             android:layout_height="0dp"
                             android:layout_weight="1" />
 
-                        <!-- Step 2: ACC'S -->
+                        <!-- Step 2: Accounts -->
                         <LinearLayout
                             android:id="@+id/advanceStepAccs"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
+                            android:minHeight="36dp"
                             android:background="@drawable/bg_advance_step_pending"
                             android:orientation="horizontal"
                             android:gravity="center_vertical"
-                            android:paddingHorizontal="16dp"
+                            android:paddingHorizontal="14dp"
                             android:paddingVertical="8dp">
 
                             <ImageView
@@ -738,10 +740,10 @@
                                 android:id="@+id/advanceTextAccs"
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
-                                android:layout_marginStart="8dp"
+                                android:layout_marginStart="7dp"
                                 android:fontFamily="@font/inter_semibold"
-                                android:text="Acc's"
-                                android:textColor="#98A2B3"
+                                android:text="Accounts"
+                                android:textColor="#475467"
                                 android:textSize="13sp" />
                         </LinearLayout>
                     </LinearLayout>
@@ -758,10 +760,10 @@
 
                 <LinearLayout
                     android:layout_width="0dp"
-                    android:layout_height="38dp"
+                    android:layout_height="42dp"
                     android:layout_weight="1"
                     android:background="@drawable/bg_loans_segment"
-                    android:padding="3dp"
+                    android:padding="4dp"
                     android:orientation="horizontal">
 
                     <TextView
@@ -774,7 +776,7 @@
                         android:fontFamily="@font/inter_semibold"
                         android:text="Loans"
                         android:textColor="#FFFFFF"
-                        android:textSize="15sp"
+                        android:textSize="14sp"
                         android:clickable="true"
                         android:focusable="true" />
 
@@ -788,21 +790,21 @@
                         android:fontFamily="@font/inter_medium"
                         android:text="Salary"
                         android:textColor="#475467"
-                        android:textSize="15sp"
+                        android:textSize="14sp"
                         android:clickable="true"
                         android:focusable="true" />
                 </LinearLayout>
 
                 <com.google.android.material.card.MaterialCardView
                     android:id="@+id/btnCreateLoanOrAdvance"
-                    android:layout_width="38dp"
-                    android:layout_height="38dp"
-                    android:layout_marginStart="8dp"
-                    app:cardCornerRadius="10dp"
+                    android:layout_width="42dp"
+                    android:layout_height="42dp"
+                    android:layout_marginStart="10dp"
+                    app:cardCornerRadius="21dp"
                     app:cardBackgroundColor="#FFFFFF"
                     app:cardElevation="0dp"
                     app:strokeWidth="1dp"
-                    app:strokeColor="#EAECF0"
+                    app:strokeColor="#D0D5DD"
                     android:clickable="true"
                     android:focusable="true"
                     android:foreground="?attr/selectableItemBackground">

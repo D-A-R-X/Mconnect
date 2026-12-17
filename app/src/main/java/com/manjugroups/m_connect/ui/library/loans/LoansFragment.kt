@@ -412,10 +412,10 @@ class LoansFragment : Fragment() {
             }
         }
 
-        // Delete affordance — only pending requests can be withdrawn before approval
-        // (matching iOS LoansView and api.loans.cancel).
+        // Delete affordance — only pending requests with no approver activity yet
+        // can be cancelled by the applicant (matching api.loans.cancel & iOS LoansView).
         binding.btnCancelLoan.visibility =
-            if (loan.status == LoanStatus.PENDING) View.VISIBLE else View.GONE
+            if (loan.status == LoanStatus.PENDING && !hasApproverActivity(loan)) View.VISIBLE else View.GONE
         binding.btnCancelLoan.setOnClickListener {
             showCancelLoanDialog(loan.id, loan.isAdvance)
         }
@@ -428,23 +428,9 @@ class LoansFragment : Fragment() {
         }
     }
 
-    private fun updateTrackerState(loan: Loan) {
-        // The web drives the loan approval chain through `currentStage`,
-        // NOT `approvalStatus` (which is only pending/approved/rejected).
-        // Stages, in order:
-        //   nominee_pending → gm_pending → avp_pending → hr_pending
-        //   → accountant_pending → disbursed   (or "rejected")
-        // A stage's dot is "done" once the loan has advanced to a LATER
-        // stage. Nominee 1 / Nominee 2 are additionally lit independently
-        // off their per-nominee signature status while still in
-        // nominee_pending, so the operator sees one nominee sign before
-        // the other. Salary advances start at hr_pending (they skip the
-        // nominee/GM/AVP chain), so those earlier dots read as done —
-        // matching "it's already past those" semantics.
+    private fun stageRank(loan: Loan): Int {
         val stage = loan.currentStage?.lowercase()?.trim().orEmpty()
-        // Numeric rank of the current stage; -1 for unknown/blank so an
-        // un-stamped legacy row lights nothing rather than everything.
-        val rank = when (stage) {
+        return when (stage) {
             "nominee_pending" -> 0
             "gm_pending" -> 1
             "avp_pending" -> 2
@@ -453,8 +439,24 @@ class LoansFragment : Fragment() {
             "disbursed", "completed", "active", "approved" -> 5
             else -> if (loan.status == LoanStatus.ACTIVE) 5 else -1
         }
-        val hrDone = rank >= 4
-        val accountsDone = rank >= 5
+    }
+
+    private fun hasApproverActivity(loan: Loan): Boolean {
+        if (loan.approvalStatus.equals("approved", ignoreCase = true)) return true
+        val rank = stageRank(loan)
+        if (loan.isAdvance) return rank >= 4
+        return rank >= 1 ||
+            loan.nominee1Status.equals("approved", ignoreCase = true) ||
+            loan.nominee2Status.equals("approved", ignoreCase = true)
+    }
+
+    private fun updateTrackerState(loan: Loan) {
+        // The web drives the loan approval chain through `currentStage`,
+        // while workflow-routed advances also stamp `approvalStatus = "approved"`
+        // once HR approves and hands off to Accounts.
+        val stageRank = stageRank(loan)
+        val hrDone = stageRank >= 4 || loan.approvalStatus.equals("approved", ignoreCase = true)
+        val accountsDone = stageRank >= 5
 
         // Hide the dynamic workflow tracker here so it can never overlap the
         // fixed tracker (the glitch where the advance HR/Acc's pills showed
@@ -466,32 +468,38 @@ class LoansFragment : Fragment() {
             binding.loanTrackerLine.visibility = View.GONE
             binding.layoutLoanTracker.visibility = View.GONE
             binding.advanceTrackerLine.visibility = View.VISIBLE
+            binding.advanceTrackerLine.setBackgroundResource(
+                if (hrDone) R.drawable.bg_line_dashed_green else R.drawable.bg_line_dashed_pending
+            )
             binding.layoutAdvanceTracker.visibility = View.VISIBLE
 
-            // Salary advances run HR -> Accounts. Each goes green only once that
-            // step is actually approved: HR after it advances past hr_pending,
-            // Accounts after disbursement.
+            // Salary advances run HR -> Accounts. Each step shows an active/approved
+            // emerald pill once approved and a crisp neutral pill while pending.
             if (hrDone) {
                 binding.advanceStepHr.setBackgroundResource(R.drawable.bg_advance_step_green)
-                binding.advanceIconHr.setColorFilter(Color.parseColor("#1BCA0B"))
-                binding.advanceTextHr.setTextColor(Color.parseColor("#1BCA0B"))
+                binding.advanceIconHr.setImageResource(R.drawable.ic_loan_track_check)
+                binding.advanceIconHr.setColorFilter(Color.parseColor("#12B76A"))
+                binding.advanceTextHr.setTextColor(Color.parseColor("#027A48"))
                 binding.advanceTextHr.setTypeface(null, Typeface.BOLD)
             } else {
                 binding.advanceStepHr.setBackgroundResource(R.drawable.bg_advance_step_pending)
-                binding.advanceIconHr.setColorFilter(Color.parseColor("#98A2B3"))
-                binding.advanceTextHr.setTextColor(Color.parseColor("#98A2B3"))
+                binding.advanceIconHr.setImageResource(R.drawable.ic_track_hr)
+                binding.advanceIconHr.setColorFilter(Color.parseColor("#667085"))
+                binding.advanceTextHr.setTextColor(Color.parseColor("#475467"))
                 binding.advanceTextHr.setTypeface(null, Typeface.NORMAL)
             }
 
             if (accountsDone) {
                 binding.advanceStepAccs.setBackgroundResource(R.drawable.bg_advance_step_green)
-                binding.advanceIconAccs.setColorFilter(Color.parseColor("#1BCA0B"))
-                binding.advanceTextAccs.setTextColor(Color.parseColor("#1BCA0B"))
+                binding.advanceIconAccs.setImageResource(R.drawable.ic_loan_track_check)
+                binding.advanceIconAccs.setColorFilter(Color.parseColor("#12B76A"))
+                binding.advanceTextAccs.setTextColor(Color.parseColor("#027A48"))
                 binding.advanceTextAccs.setTypeface(null, Typeface.BOLD)
             } else {
                 binding.advanceStepAccs.setBackgroundResource(R.drawable.bg_advance_step_pending)
-                binding.advanceIconAccs.setColorFilter(Color.parseColor("#98A2B3"))
-                binding.advanceTextAccs.setTextColor(Color.parseColor("#98A2B3"))
+                binding.advanceIconAccs.setImageResource(R.drawable.ic_track_accs)
+                binding.advanceIconAccs.setColorFilter(Color.parseColor("#667085"))
+                binding.advanceTextAccs.setTextColor(Color.parseColor("#475467"))
                 binding.advanceTextAccs.setTypeface(null, Typeface.NORMAL)
             }
         } else {
@@ -506,10 +514,10 @@ class LoansFragment : Fragment() {
             // A nominee dot lights when the chain has moved past nominees
             // (rank >= 1, i.e. gm_pending or later) OR that specific nominee
             // has individually signed while still in nominee_pending.
-            val n1Done = rank >= 1 || nominee1Signed
-            val n2Done = rank >= 1 || nominee2Signed
-            val gmDone = rank >= 2
-            val avpDone = rank >= 3
+            val n1Done = stageRank >= 1 || nominee1Signed
+            val n2Done = stageRank >= 1 || nominee2Signed
+            val gmDone = stageRank >= 2
+            val avpDone = stageRank >= 3
 
             fun setDone(frame: View, icon: android.widget.ImageView, text: TextView) {
                 frame.setBackgroundResource(R.drawable.bg_loan_track_active)
