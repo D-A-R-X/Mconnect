@@ -83,4 +83,15 @@ class UnusedAppRestrictionsTest {
         assertFalse(state.visible)
         assertTrue(state.satisfied)
     }
+
+    @Test
+    fun vivoAndIqooAreTreatedAsHavingNoUsableToggle() {
+        assertTrue(UnusedAppRestrictions.isOemLockedManufacturer("vivo"))
+        assertTrue(UnusedAppRestrictions.isOemLockedManufacturer("Vivo"))
+        assertTrue(UnusedAppRestrictions.isOemLockedManufacturer(" iQOO "))
+        assertFalse(UnusedAppRestrictions.isOemLockedManufacturer("samsung"))
+        assertFalse(UnusedAppRestrictions.isOemLockedManufacturer("realme"))
+        assertFalse(UnusedAppRestrictions.isOemLockedManufacturer("OPPO"))
+        assertFalse(UnusedAppRestrictions.isOemLockedManufacturer(null))
+    }
 }

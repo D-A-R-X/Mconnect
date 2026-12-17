@@ -212,7 +212,14 @@ class TaskTimelineBottomSheet : BottomSheetDialogFragment() {
                         // required — the backend often sends only the id, and
                         // keying off url alone left an empty grey tile. resolve()
                         // turns either form into a servable URL.
-                        loadInto(iv, img.url?.takeIf { it.isNotBlank() } ?: img.storageId)
+                        val raw = img.url?.takeIf { it.isNotBlank() } ?: img.storageId
+                        loadInto(iv, raw)
+                        iv.setOnClickListener {
+                            val resolved = com.manjugroups.m_connect.ui.common.ProfilePhotos.resolve(raw)
+                            if (!resolved.isNullOrBlank()) {
+                                com.manjugroups.m_connect.ui.common.ImagePreviewDialog.show(ctx, resolved)
+                            }
+                        }
                     }
                 }
             }
