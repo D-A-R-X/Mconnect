@@ -11,6 +11,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.Person
 import com.manjugroups.m_connect.R
+import com.manjugroups.m_connect.calls.CallNotifications
 import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.TimeZone
@@ -24,6 +25,8 @@ object ModernDialerCallController {
     const val ACTION_SHOW = "com.manjugroups.m_connect.dialer.SHOW"
     const val ACTION_KEEP_ACTIVE = "com.manjugroups.m_connect.dialer.KEEP_ACTIVE"
     const val ACTION_SET_AUDIO_ROUTE = "com.manjugroups.m_connect.dialer.SET_AUDIO_ROUTE"
+    const val ACTION_SELECT_AUDIO_ROUTE = "com.manjugroups.m_connect.dialer.SELECT_AUDIO_ROUTE"
+    const val ACTION_END_CALL = "com.manjugroups.m_connect.dialer.END_CALL"
 
     const val EXTRA_CALL_ID = "dialer.callId"
     const val EXTRA_FROM_NUMBER = "dialer.fromNumber"
@@ -48,7 +51,7 @@ object ModernDialerCallController {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra(EXTRA_CALL_ID, callId(data))
             putExtra(EXTRA_FROM_NUMBER, data["fromNumber"] ?: data["from"] ?: data["callerNumber"])
-            putExtra(EXTRA_DISPLAY_NAME, callerName(context, data))
+            putExtra(EXTRA_DISPLAY_NAME, callerName(data))
             putExtra(EXTRA_EXTENSION, data["extension"])
             putExtra(EXTRA_EXPIRES_AT, data["expiresAt"])
             putExtra(EXTRA_EVENT_ID, data["eventId"] ?: data["event_id"])
@@ -66,17 +69,18 @@ object ModernDialerCallController {
         }
 
     @SuppressLint("MissingPermission")
-    fun showIncomingCall(context: Context, data: Map<String, String>) {
+    fun showIncomingCall(context: Context, data: Map<String, String>, ringing: Boolean = true) {
         if (!canPostNotifications(context)) return
         if (isExpired(data["expiresAt"])) {
             clearIncoming(context)
             return
         }
+        CallNotifications.ensureChannels(context)
         val showIntent = intentFor(context, data)
         val pickupIntent = intentFor(context, data, ACTION_PICKUP)
         val rejectIntent = intentFor(context, data, ACTION_REJECT)
         val callId = callId(data).orEmpty()
-        val title = callerName(context, data) ?: "Incoming call"
+        val title = callerName(data) ?: "Incoming call"
         val number = data["fromNumber"] ?: data["from"] ?: data["callerNumber"] ?: "Unknown number"
 
         val fullScreen = PendingIntent.getActivity(
@@ -98,18 +102,19 @@ object ModernDialerCallController {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
-        val notification = NotificationCompat.Builder(context, PushTokenManager.CHANNEL_CALLS)
+        val builder = NotificationCompat.Builder(context, CallNotifications.CHANNEL_RINGING)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(title)
             .setContentText(number)
             .setCategory(NotificationCompat.CATEGORY_CALL)
             .setPriority(NotificationCompat.PRIORITY_MAX)
-            .setDefaults(NotificationCompat.DEFAULT_ALL)
-            .setVibrate(longArrayOf(0, 700, 350, 700, 350, 700))
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setOngoing(true)
             .setAutoCancel(false)
             .setContentIntent(fullScreen)
             .setFullScreenIntent(fullScreen, true)
+            .setTimeoutAfter(timeoutMillis(data["expiresAt"]))
+            .setDeleteIntent(CallNotifications.ringTimeoutIntent(context, callId, title, number))
             .setStyle(
                 NotificationCompat.CallStyle.forIncomingCall(
                     Person.Builder().setName(title).setImportant(true).build(),
@@ -117,10 +122,31 @@ object ModernDialerCallController {
                     pickup,
                 ),
             )
-            .build()
+        if (ringing) {
+            builder.setSound(
+                android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_RINGTONE),
+                android.media.AudioManager.STREAM_RING,
+            )
+            builder.setVibrate(longArrayOf(0, 1_000, 1_000))
+        } else {
+            builder.setSilent(true)
+        }
+        val notification = builder.build()
+        if (ringing) notification.flags = notification.flags or Notification.FLAG_INSISTENT
 
         NotificationManagerCompat.from(context).notify(INCOMING_NOTIFICATION_ID, notification)
     }
+
+    /** The incoming notification is showing (and so ringing); the screen doesn't ring twice. */
+    fun isIncomingNotificationActive(context: Context): Boolean {
+        val manager = context.getSystemService(android.app.NotificationManager::class.java) ?: return false
+        return runCatching { manager.activeNotifications.any { it.id == INCOMING_NOTIFICATION_ID } }
+            .getOrDefault(false)
+    }
+
+    fun callIdOf(data: Map<String, String>): String? = callId(data)
+
+    fun callerNameOf(data: Map<String, String>): String? = callerName(data)
 
     fun activeCallNotification(context: Context, callId: String, displayName: String?, number: String?): Notification {
         val hangupIntent = Intent(context, ModernDialerCallService::class.java).apply {
@@ -181,7 +207,7 @@ object ModernDialerCallController {
     private fun callId(data: Map<String, String>): String? =
         (data["callId"] ?: data["call_id"] ?: data["id"])?.takeIf { it.isNotBlank() }
 
-    private fun callerName(context: Context, data: Map<String, String>): String? {
+    private fun callerName(data: Map<String, String>): String? {
         return listOf(
             data["clientName"],
             data["callerName"],

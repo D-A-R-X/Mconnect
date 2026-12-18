@@ -8,10 +8,12 @@ import android.widget.TextView
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
+import com.manjugroups.m_connect.R
 import com.manjugroups.m_connect.databinding.ItemMyWorkBannerBinding
 import com.manjugroups.m_connect.databinding.ItemMyWorkBinding
 import com.manjugroups.m_connect.databinding.ItemMyWorkNotConnectedBinding
 import com.manjugroups.m_connect.databinding.ItemMyWorkProgressBinding
+import com.manjugroups.m_connect.databinding.ItemMyWorkSectionHeaderBinding
 import com.manjugroups.m_connect.telecaller.mywork.MissionItem
 import com.manjugroups.m_connect.telecaller.mywork.MissionPage
 import com.manjugroups.m_connect.telecaller.mywork.MyWorkFormat
@@ -23,6 +25,7 @@ sealed class WorkRow(val key: String) {
         val day: com.manjugroups.m_connect.telecaller.dashboard.DayStats? = null,
     ) : WorkRow("progress")
     data class Banner(val id: String, val title: String, val subtitle: String) : WorkRow("banner:$id")
+    data class CategoryHeader(val id: String, val title: String, val count: Int?, val expanded: Boolean) : WorkRow("category:$id")
     data class SectionLabel(val text: String) : WorkRow("label:$text")
     data class Work(val item: MissionItem, val nowMs: Long, val showAgent: Boolean) : WorkRow("work:${item.id}")
     data class NotConnectedCard(val title: String, val line: String, val canReschedule: Boolean) : WorkRow("not_connected")
@@ -35,11 +38,13 @@ class MyWorkAdapter(
     private val onBanner: (String) -> Unit,
     private val onOutcome: (MissionItem) -> Unit = {},
     private val onNotConnected: (reschedule: Boolean) -> Unit = {},
+    private val onToggleSection: (String) -> Unit = {},
 ) : ListAdapter<WorkRow, RecyclerView.ViewHolder>(DIFF) {
 
     override fun getItemViewType(position: Int): Int = when (getItem(position)) {
         is WorkRow.Progress -> TYPE_PROGRESS
         is WorkRow.Banner -> TYPE_BANNER
+        is WorkRow.CategoryHeader -> TYPE_CATEGORY_HEADER
         is WorkRow.SectionLabel -> TYPE_LABEL
         is WorkRow.Work -> TYPE_WORK
         is WorkRow.NotConnectedCard -> TYPE_NOT_CONNECTED
@@ -51,6 +56,7 @@ class MyWorkAdapter(
         return when (viewType) {
             TYPE_PROGRESS -> ProgressHolder(ItemMyWorkProgressBinding.inflate(inflater, parent, false))
             TYPE_BANNER -> BannerHolder(ItemMyWorkBannerBinding.inflate(inflater, parent, false))
+            TYPE_CATEGORY_HEADER -> CategoryHeaderHolder(ItemMyWorkSectionHeaderBinding.inflate(inflater, parent, false))
             TYPE_WORK -> WorkHolder(ItemMyWorkBinding.inflate(inflater, parent, false))
             TYPE_NOT_CONNECTED -> NotConnectedHolder(ItemMyWorkNotConnectedBinding.inflate(inflater, parent, false))
             TYPE_LABEL -> object : RecyclerView.ViewHolder(TextView(parent.context).apply {
@@ -71,6 +77,7 @@ class MyWorkAdapter(
         when (val row = getItem(position)) {
             is WorkRow.Progress -> (holder as ProgressHolder).bind(row)
             is WorkRow.Banner -> (holder as BannerHolder).bind(row)
+            is WorkRow.CategoryHeader -> (holder as CategoryHeaderHolder).bind(row)
             is WorkRow.Work -> (holder as WorkHolder).bind(row)
             is WorkRow.SectionLabel -> (holder.itemView as TextView).text = row.text
             is WorkRow.NotConnectedCard -> (holder as NotConnectedHolder).bind(row)
@@ -121,6 +128,19 @@ class MyWorkAdapter(
         }
     }
 
+    private inner class CategoryHeaderHolder(val b: ItemMyWorkSectionHeaderBinding) : RecyclerView.ViewHolder(b.root) {
+        fun bind(row: WorkRow.CategoryHeader) {
+            b.ivSectionChevron.setImageResource(
+                if (row.expanded) R.drawable.ic_chevron_down else R.drawable.ic_chevron_right,
+            )
+            b.tvSectionTitle.text = row.title
+            b.tvSectionCount.visibility = if (row.count != null) View.VISIBLE else View.GONE
+            b.tvSectionCount.text = row.count?.toString().orEmpty()
+            b.root.contentDescription = "${row.title}, ${if (row.expanded) "expanded" else "collapsed"}"
+            b.root.setOnClickListener { onToggleSection(row.id) }
+        }
+    }
+
     private inner class WorkHolder(val b: ItemMyWorkBinding) : RecyclerView.ViewHolder(b.root) {
         fun bind(row: WorkRow.Work) {
             val item = row.item
@@ -161,6 +181,7 @@ class MyWorkAdapter(
     }
 
     companion object {
+        private const val TYPE_CATEGORY_HEADER = 7
         private const val TYPE_NOT_CONNECTED = 6
         private const val TYPE_PROGRESS = 1
         private const val TYPE_BANNER = 2

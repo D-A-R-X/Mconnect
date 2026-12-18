@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Native in-call screen: frosted round control + white caption. -->
+    <style name="CallScreenRound">
+        <item name="android:layout_width">64dp</item>
+        <item name="android:layout_height">64dp</item>
+        <item name="android:background">@drawable/bg_call_glass_round</item>
+        <item name="android:padding">19dp</item>
+        <item name="android:scaleType">fitCenter</item>
+        <item name="android:tint">@color/call_screen_on</item>
+    </style>
+
+    <style name="CallScreenCaption">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginTop">8dp</item>
+        <item name="android:textAppearance">@style/TextAppearance.Mconnect.LabelSmall</item>
+        <item name="android:textColor">@color/call_screen_muted</item>
+    </style>
+</resources>

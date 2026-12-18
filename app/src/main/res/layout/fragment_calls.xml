@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- AX-241: My calls (web Calls page, core calls/listPaginated): status tabs,
+     date range, cursor-paged list; tap a call for its recording + AI review. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="?attr/colorSurfacePrimary"
+    android:orientation="vertical">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="52dp"
+        android:gravity="center_vertical"
+        android:paddingHorizontal="20dp">
+
+        <com.manjugroups.m_connect.ui.common.BackButton
+            android:id="@+id/btnCallsBack"
+            android:layout_width="32dp"
+            android:layout_height="32dp" />
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="12dp"
+            android:layout_weight="1"
+            android:fontFamily="@font/inter_bold"
+            android:text="Calls"
+            android:textColor="?attr/colorForegroundPrimary"
+            android:textSize="18sp" />
+    </LinearLayout>
+
+    <com.manjugroups.m_connect.ui.common.SegmentedControlView
+        android:id="@+id/callsTabs"
+        android:layout_width="match_parent"
+        android:layout_height="40dp"
+        android:layout_marginHorizontal="16dp"
+        android:background="@drawable/bg_leave_filter_container"
+        android:padding="3dp"
+        app:scv_active_background="@drawable/bg_leave_filter_active"
+        app:scv_font_family="@font/inter_semibold"
+        app:scv_text_color_selected="?attr/colorForegroundInverse"
+        app:scv_text_color_unselected="?attr/colorForegroundSecondary"
+        app:scv_text_size="12sp" />
+
+    <com.google.android.material.chip.ChipGroup
+        android:id="@+id/callsRange"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:paddingHorizontal="16dp"
+        app:chipSpacingHorizontal="8dp"
+        app:singleLine="true" />
+
+    <androidx.swiperefreshlayout.widget.SwipeRefreshLayout
+        android:id="@+id/swipeCalls"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1">
+
+        <FrameLayout
+            android:layout_width="match_parent"
+            android:layout_height="match_parent">
+
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/callsList"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:clipToPadding="false"
+                android:paddingHorizontal="16dp"
+                android:paddingBottom="32dp" />
+
+            <LinearLayout
+                android:id="@+id/callsSkeleton"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:paddingHorizontal="16dp"
+                android:visibility="gone" />
+
+            <com.manjugroups.m_connect.ui.common.EmptyStateView
+                android:id="@+id/callsEmpty"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="40dp"
+                android:paddingHorizontal="16dp"
+                android:visibility="gone"
+                app:es_description="Calls you make and take show up here."
+                app:es_image="@drawable/ic_home_empty_trips"
+                app:es_title="No calls" />
+        </FrameLayout>
+    </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
+</LinearLayout>

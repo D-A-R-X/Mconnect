@@ -58,6 +58,28 @@ class MyWorkKeypadController(
     private val panel = KeypadPanelState()
     private val imeAdmission = KeypadImeAdmission()
     private var lookupJob: Job? = null
+    private var configJob: Job? = null
+    private var dialerConfig: com.manjugroups.m_connect.network.MobileDialerConfigResponse? = null
+    private var agentStatus: String = CallManager.agentStatus ?: "unknown"
+    private var pendingStatus: String? = null
+    private var pendingStatusAt: Long = 0L
+
+    private val bridgeListener: (com.manjugroups.m_connect.notifications.DialerEvent) -> Unit = { event ->
+        host.activity?.runOnUiThread {
+            when (event.type) {
+                "ready", "agent:status" -> {
+                    val next = (event.payload["agentStatus"] as? String)
+                        ?: (event.payload["status"] as? String)
+                    if (!next.isNullOrBlank()) {
+                        agentStatus = next.lowercase()
+                        if (pendingStatus == agentStatus) pendingStatus = null
+                    }
+                    render()
+                }
+                "phone:registered", "phone:unregistered", "phone:state", "phone:status", "phone:conflict", "session:conflict" -> render()
+            }
+        }
+    }
 
     fun restoreDraft(value: String) { draft = value }
 
@@ -90,6 +112,8 @@ class MyWorkKeypadController(
                 b.keypadNumber.onFocusChangeListener = null
                 b.keypadNumber.setOnTouchListener(null)
                 clearLookup()
+                configJob?.cancel(); configJob = null
+                com.manjugroups.m_connect.notifications.ModernDialerWebViewBridge.removeListener(bridgeListener)
                 ui = null; dialog = null
                 presentation.dismiss(EmbeddedKeypadState.Modal.KEYPAD)
                 onVisibility(false)
@@ -126,15 +150,47 @@ class MyWorkKeypadController(
         b.keypadDelete.setOnClickListener { editNumber(b, KeypadNumberEdit::backspace) }
         b.keypadDelete.setOnLongClickListener { editNumber(b, KeypadNumberEdit::clear); true }
         b.keypadCall.setOnClickListener { placeCall() }
+        b.keypadAvailable.setOnClickListener { switchPresence("available") }
+        b.keypadBreak.setOnClickListener { switchPresence("break") }
         b.keypadModes.addOnButtonCheckedListener { _, checkedId, checked ->
             if (checked && ui === b) selectPanel(b, if (checkedId == b.keypadRecents.id) KeypadPanelState.Mode.RECENTS else KeypadPanelState.Mode.KEYPAD)
         }
         buildKeys(b)
+        agentStatus = CallManager.agentStatus ?: agentStatus
+        com.manjugroups.m_connect.notifications.ModernDialerWebViewBridge.addListener(bridgeListener)
+        loadDialerPresence()
         onVisibility(true)
         dialog?.show()
         requestImeHide(b)
         scheduleLookup(b)
         render()
+    }
+
+    private fun switchPresence(wanted: String) {
+        if (dialerConfig?.configured != true) return
+        pendingStatus = wanted
+        pendingStatusAt = System.currentTimeMillis()
+        com.manjugroups.m_connect.notifications.ModernDialerWebViewBridge.setAgentStatus(wanted)
+        render()
+    }
+
+    private fun loadDialerPresence() {
+        val ctx = host.context ?: return
+        val session = SessionManager(ctx)
+        if (!session.isLoggedIn) return
+        configJob?.cancel()
+        configJob = host.viewLifecycleOwner.lifecycleScope.launch {
+            val cfg = runCatching {
+                com.manjugroups.m_connect.network.ApiService.create().getMobileDialerConfig(session.bearerToken)
+            }.getOrNull()
+            if (!host.isAdded || ui == null) return@launch
+            dialerConfig = cfg
+            if (cfg?.configured == true && !cfg.mapping?.token.isNullOrBlank()) {
+                com.manjugroups.m_connect.notifications.ModernDialerWebViewBridge.ensureLoaded(ctx, cfg)
+                com.manjugroups.m_connect.notifications.ModernDialerWebViewBridge.requestState()
+            }
+            render()
+        }
     }
 
     fun close() {
@@ -326,23 +382,37 @@ class MyWorkKeypadController(
 
     private fun renderLookup(b: SheetMyWorkKeypadBinding) {
         val allowed = lookupAllowed()
+        val session = host.context?.let(::SessionManager)
+        val selected = leadLookup.selected
+        val otherAssignee = selected?.let {
+            AssignedTelecallerGuard.otherAssignee(it.assignedToStaffId, it.assignedToStaffName, session?.staffId, session?.userName)
+        }
         b.keypadMatchStatus.text = when {
             !allowed -> ""
             leadLookup.loading -> "Searching your work…"
-            leadLookup.status == KeypadLookupStatus.FOUND -> leadLookup.selected?.name.orEmpty()
+            leadLookup.status == KeypadLookupStatus.FOUND -> {
+                val name = selected?.name.orEmpty()
+                if (otherAssignee != null) "$name · Assigned to $otherAssignee" else name
+            }
             leadLookup.status == KeypadLookupStatus.CHOOSE -> "Choose a matching lead"
             leadLookup.status == KeypadLookupStatus.NO_MATCH -> "No matching lead in your work"
             leadLookup.status == KeypadLookupStatus.UNAVAILABLE -> "Lead lookup unavailable"
             else -> ""
         }
+        b.keypadMatchStatus.setTextColor(
+            resolveColor(if (otherAssignee != null) R.attr.colorWarning else R.attr.colorForegroundSecondary),
+        )
         b.keypadMatchStatus.visibility = if (b.keypadMatchStatus.text.isNullOrBlank()) View.GONE else View.VISIBLE
         val choiceReceipt = Any()
         b.keypadMatches.tag = choiceReceipt
         b.keypadMatches.removeAllViews()
         if (allowed && leadLookup.candidates.size > 1) leadLookup.candidates.forEach { candidate ->
+            val candidateOther = AssignedTelecallerGuard.otherAssignee(
+                candidate.assignedToStaffId, candidate.assignedToStaffName, session?.staffId, session?.userName,
+            )
             b.keypadMatches.addView(com.google.android.material.button.MaterialButton(host.requireContext(), null,
                 com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
-                text = candidate.name
+                text = if (candidateOther != null) "${candidate.name} (Assigned to $candidateOther)" else candidate.name
                 isSelected = candidate == leadLookup.selected
                 setOnClickListener {
                     if (ui === b && b.keypadMatches.tag === choiceReceipt && numberEditingAllowed() && lookupAllowed() &&
@@ -353,7 +423,6 @@ class MyWorkKeypadController(
         b.keypadMatches.visibility = if (b.keypadMatches.childCount == 0) View.GONE else View.VISIBLE
     }
 
-    /** MMS: hand the number to the app's dialer (number filled in); the agent presses Call there. */
     private fun placeCall() {
         if (!panel.numberVisible || !numberEditingAllowed()) return
         val origin = ui ?: return
@@ -368,9 +437,16 @@ class MyWorkKeypadController(
             knownPhone = IndianDialNumber.normalize(number),
             displayName = match?.lead?.name,
         )
-        draft = ""
-        close()
-        launcher.call(request)
+        val ctx = host.context ?: return
+        val session = SessionManager(ctx)
+        val otherAssignee = match?.lead?.let {
+            AssignedTelecallerGuard.otherAssignee(it.assignedToStaffId, it.assignedToStaffName, session.staffId, session.userName)
+        }
+        AssignedTelecallerGuard.confirmIfAssignedToOther(ctx, match?.lead?.name, otherAssignee) {
+            draft = ""
+            close()
+            launcher.call(request)
+        }
     }
 
     private fun render() {
@@ -397,12 +473,45 @@ class MyWorkKeypadController(
         val modeId = if (panel.numberVisible) b.keypadMode.id else b.keypadRecents.id
         if (b.keypadModes.checkedButtonId != modeId) b.keypadModes.check(modeId)
         b.keypadDelete.isEnabled = draft.isNotEmpty()
-        // MMS has no line presence / web-conflict refresh: Airix-only controls stay hidden.
-        b.keypadConnection.visibility = View.GONE
-        b.keypadPresence.visibility = View.GONE
+        val configured = dialerConfig?.configured == true
+        val ready = com.manjugroups.m_connect.notifications.ModernDialerWebViewBridge.isPhoneReady()
+        val conflict = com.manjugroups.m_connect.notifications.ModernDialerWebViewBridge.isLineInUseElsewhere()
+        if (pendingStatus != null && System.currentTimeMillis() - pendingStatusAt > 8_000L) pendingStatus = null
+        val effectiveStatus = (pendingStatus ?: agentStatus).lowercase()
+        b.keypadConnection.visibility = View.VISIBLE
+        b.keypadConnection.text = when {
+            dialerConfig == null -> "Checking…"
+            !configured -> "Unavailable"
+            conflict -> "In use on web"
+            ready -> "Ready"
+            else -> "Connecting…"
+        }
+        b.keypadPresence.visibility = if (configured) View.VISIBLE else View.GONE
+        val isAvailable = effectiveStatus == "available"
+        val isBreak = effectiveStatus == "break"
+        b.keypadAvailable.isEnabled = configured && !live
+        b.keypadBreak.isEnabled = configured && !live
+        b.keypadAvailable.backgroundTintList = android.content.res.ColorStateList.valueOf(
+            resolveColor(if (isAvailable) R.attr.colorSuccess else R.attr.colorSurfaceSecondary),
+        )
+        b.keypadAvailable.setTextColor(
+            resolveColor(if (isAvailable) R.attr.colorForegroundInverse else R.attr.colorForegroundSecondary),
+        )
+        b.keypadBreak.backgroundTintList = android.content.res.ColorStateList.valueOf(
+            resolveColor(if (isBreak) R.attr.colorWarning else R.attr.colorSurfaceSecondary),
+        )
+        b.keypadBreak.setTextColor(
+            resolveColor(if (isBreak) R.attr.colorForegroundInverse else R.attr.colorForegroundSecondary),
+        )
         b.keypadRefresh.visibility = View.GONE
-        b.keypadStatus.text = if (live) "A call is in progress. Finish it before calling another number."
-        else "Call opens your MMS dialer with this number filled in. Press Call there."
+        b.keypadStatus.text = when {
+            live -> "A call is in progress. Finish it before calling another number."
+            conflict -> "Your line is in use on the web dialer."
+            configured && isBreak -> "You are on Break. Switch to Available to place or receive calls."
+            configured && isAvailable -> "Mconnect line is Available."
+            configured -> "Connecting your Mconnect line…"
+            else -> "Call uses your Mconnect line once configured."
+        }
         b.keypadCall.isEnabled = panel.numberVisible && !leadLookup.loading && leadLookup.status != KeypadLookupStatus.CHOOSE &&
             !live && DialerNumberInput.parse(draft) != null
         b.keypadCall.alpha = 1f // Disabled is a real neutral state, not a faded active color.

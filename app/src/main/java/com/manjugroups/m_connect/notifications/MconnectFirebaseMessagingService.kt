@@ -79,10 +79,11 @@ class MconnectFirebaseMessagingService : FirebaseMessagingService() {
         }
 
         if (ModernDialerCallController.isIncomingCall(message.data)) {
-            ModernDialerCallController.showIncomingCall(this, message.data)
+            com.manjugroups.m_connect.calls.CallManager.onIncomingPush(applicationContext, message.data)
             return
         }
         if (ModernDialerCallController.isEndedCall(message.data)) {
+            com.manjugroups.m_connect.calls.CallManager.onEndedPush(applicationContext, message.data)
             ModernDialerCallController.clearCallNotifications(this)
             ModernDialerWebViewBridge.remoteEnded()
             return

@@ -36,7 +36,12 @@ object MyWorkFormat {
     fun isDayKey(value: String): Boolean = Regex("^\\d{4}-\\d{2}-\\d{2}$").matches(value)
 
     /** `mywork/getMyMission` data for one page (the web's page pass; counts come back on it too). */
-    fun missionRequest(filters: WorkFilters, page: Int, nowMs: Long): Map<String, Any?> {
+    fun missionRequest(
+        filters: WorkFilters,
+        page: Int,
+        nowMs: Long,
+        countsOnly: Boolean = false,
+    ): Map<String, Any?> {
         val (start, end) = dayRange(filters, nowMs)
         return linkedMapOf<String, Any?>(
             "now" to bucketedNow(nowMs),
@@ -50,7 +55,10 @@ object MyWorkFormat {
             "dateSort" to filters.sort.wire,
             "outcome" to filters.outcome.takeIf { filters.stage == WorkStage.COMPLETED && it != "all" },
             "includeStaffOptions" to false,
-        ).apply { putScopeFilters(filters) }
+        ).apply {
+            if (countsOnly) put("countsOnly", true)
+            putScopeFilters(filters)
+        }
     }
 
     /**

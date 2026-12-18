@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- AX-227 call screen background: brand glow at the top fading to near-black. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <gradient
+        android:angle="270"
+        android:centerColor="@color/call_screen_mid"
+        android:centerY="0.38"
+        android:endColor="@color/call_screen_bottom"
+        android:startColor="@color/call_screen_top"
+        android:type="linear" />
+</shape>

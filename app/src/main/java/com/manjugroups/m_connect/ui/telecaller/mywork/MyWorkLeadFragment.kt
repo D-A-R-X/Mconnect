@@ -74,7 +74,11 @@ class MyWorkLeadFragment : Fragment() {
     private var skeleton: ObjectAnimator? = null
     /** The last dialer call this screen handled (CallSnapshot.seq), so each call ends once. */
     private var handledCallSeq: Long = -1L
+    private var lastPhase: CallPhase? = null
+    private var lastCallSnapshot: com.manjugroups.m_connect.calls.CallSnapshot? = null
+    private var pendingFinishedCall: com.manjugroups.m_connect.calls.CallSnapshot? = null
     private var callPlacedAt: Long? = null
+    private var hadCallInSession = false
     private var outcomeSaved = false
     /** Section pill labels last drawn (rebuilt only when the Calls count changes). */
     private var sectionLabels: List<String>? = null
@@ -111,22 +115,37 @@ class MyWorkLeadFragment : Fragment() {
         // A call that ended before this screen existed isn't this screen's call.
         CallManager.state.value.takeIf { !it.isLive }?.let { handledCallSeq = it.seq }
 
+        // Keep observing CallManager while Dialer / InCallActivity is on top (matches MyWorkFragment)
+        // so we never miss the ACTIVE -> ENDED/IDLE transition while this host is stopped.
+        viewLifecycleOwner.lifecycleScope.launch {
+            CallManager.state.collect { s ->
+                val previous = lastPhase
+                val finished = lastCallSnapshot
+                lastPhase = s.phase
+                if (s.phase != CallPhase.IDLE) lastCallSnapshot = s
+                val endedByPhase = s.phase == CallPhase.ENDED && s.seq != handledCallSeq
+                val endedByTransition = previous != null && previous.isLive && !s.isLive
+                if (endedByPhase || endedByTransition) {
+                    val ended = if (s.phase == CallPhase.IDLE) finished ?: s else s
+                    if (ended.seq == 0L || ended.seq != handledCallSeq) {
+                        if (ended.seq > 0L) handledCallSeq = ended.seq
+                        if (isResumed && !isHidden) {
+                            viewLifecycleOwner.lifecycleScope.launch {
+                                for (wait in listOf(0L, 5_000L, 10_000L)) { delay(wait); viewModel.load() }
+                            }
+                            onCallFinished(ended)
+                        } else {
+                            pendingFinishedCall = ended
+                        }
+                    }
+                }
+            }
+        }
+
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch { viewModel.state.collect(::render) }
                 launch { viewModel.verification.state.collect(::renderVerification) }
-                launch {
-                    CallManager.state.collect { s ->
-                        // MMS: an ended call stays ENDED (with its seq) until the next one,
-                        // so a call that ended while the dialer screen covered this one is seen.
-                        if (s.phase == CallPhase.ENDED && s.seq != handledCallSeq) {
-                            handledCallSeq = s.seq
-                            // web: refresh at 0, 5 and 15 s after a call ends.
-                            launch { for (wait in listOf(0L, 5_000L, 10_000L)) { delay(wait); viewModel.load() } }
-                            onCallFinished(s)
-                        }
-                    }
-                }
                 launch {
                     while (true) {
                         viewModel.load()
@@ -137,32 +156,61 @@ class MyWorkLeadFragment : Fragment() {
         }
     }
 
-    /** AX-237: Outcome shows for an outcome-pending row or the viewer's open call review. */
+    /** AX-237: Outcome shows for an outcome-pending row, open call review, or after/editing a call on this lead. */
     private fun onOutcomeVisibility() {
         val b = _binding ?: return
         val target = outcomeTarget()
         b.workLeadOutcomeBlock.visibility = if (target != null) View.VISIBLE else View.GONE
-        b.btnWorkLeadOutcome.setOnClickListener { outcomeTarget()?.let(::openOutcome) }
+        val hasSavedOutcome = outcomeSaved ||
+            viewModel.state.value.data?.calls?.any { !it.confirmedOutcome.isNullOrBlank() } == true ||
+            !item?.outcomeResult.isNullOrBlank()
+        b.btnWorkLeadOutcome.text = if (hasSavedOutcome) "Edit outcome" else "Save outcome"
+        b.btnWorkLeadOutcome.setOnClickListener {
+            val current = outcomeTarget()
+            if (current != null) openOutcome(current)
+            else toastSafe("Unable to open outcome right now. Please refresh and try again.")
+        }
     }
 
     private fun outcomeTarget(): OutcomeTarget? {
         if (!viewModel.canUsePane()) return null
         item?.takeIf { it.workState == "outcome_pending" }?.let { OutcomeTarget.from(it) }?.let { return it }
-        val data = viewModel.state.value.data ?: return null
-        val review = data.calls.firstOrNull {
+        val data = viewModel.state.value.data
+        val review = data?.calls?.firstOrNull {
             it.callEntryStatus == "agent_review" && it.confirmedOutcome == null && !it.callEntryId.isNullOrBlank()
-        } ?: return null
-        return OutcomeTarget(
-            phone = data.lead.mobileNumber,
-            organizationName = data.lead.organizationName,
-            coreLeadId = data.lead.coreLeadId,
-            leadId = data.lead.id,
-            customerName = data.lead.contactName ?: item?.clientName ?: "Customer",
-            source = MyWorkFormat.OutcomeSource(callEntryId = review.callEntryId),
-            callId = review.callId,
-            aiSuggestedOutcome = item?.aiSuggestedOutcome ?: review.aiAction,
-            aiConfidence = item?.aiConfidence,
-        )
+        }
+        if (data != null && review != null) {
+            return OutcomeTarget(
+                phone = data.lead.mobileNumber,
+                organizationName = data.lead.organizationName,
+                coreLeadId = data.lead.coreLeadId,
+                leadId = data.lead.id,
+                customerName = data.lead.contactName ?: item?.clientName ?: "Customer",
+                source = MyWorkFormat.OutcomeSource(callEntryId = review.callEntryId),
+                callId = review.callId,
+                aiSuggestedOutcome = item?.aiSuggestedOutcome ?: review.aiAction,
+                aiConfidence = item?.aiConfidence,
+            )
+        }
+        // Allow saving/editing outcome for any loaded lead that has calls or was just called.
+        if (data != null && (hadCallInSession || outcomeSaved || data.calls.isNotEmpty() || item?.workState == "completed")) {
+            val latestCall = data.calls.firstOrNull()
+            val baseSource = item?.let(MyWorkFormat::outcomeSource) ?: MyWorkFormat.OutcomeSource()
+            return OutcomeTarget(
+                phone = data.lead.mobileNumber,
+                organizationName = data.lead.organizationName,
+                coreLeadId = data.lead.coreLeadId,
+                leadId = data.lead.id,
+                customerName = data.lead.contactName ?: item?.clientName ?: "Customer",
+                source = baseSource.copy(
+                    callEntryId = latestCall?.callEntryId ?: baseSource.callEntryId,
+                ),
+                callId = latestCall?.callId ?: latestCall?.coreCallId ?: item?.callId,
+                aiSuggestedOutcome = item?.aiSuggestedOutcome ?: latestCall?.aiAction,
+                aiConfidence = item?.aiConfidence,
+            )
+        }
+        return null
     }
 
     /** A call placed from here ended: answered → outcome right away (web flow). */
@@ -170,6 +218,7 @@ class MyWorkLeadFragment : Fragment() {
         if (!viewModel.canUsePane()) return
         val placedAt = callPlacedAt ?: return
         callPlacedAt = null
+        if (com.manjugroups.m_connect.calls.CallOutcomeLedger.wasSaved(snapshot.sessionId)) return
         if (snapshot.direction != com.manjugroups.m_connect.calls.CallDirection.OUTGOING) return
         if (snapshot.startedAt < placedAt - 5_000 || snapshot.answeredAt == null) return
         val target = item?.takeIf { it.kind != "call_review" }?.let { OutcomeTarget.from(it) }
@@ -187,9 +236,18 @@ class MyWorkLeadFragment : Fragment() {
                 toastSafe(if (receipt.workItemAlreadyClosed != null) "Outcome saved (the task was already closed)" else "Outcome saved")
                 outcomeSaved = true
                 viewModel.load(userInitiated = false)
-                _binding?.workLeadOutcomeBlock?.visibility = View.GONE
+                onOutcomeVisibility()
             }
         }, onBookVisit = visitBooking::book).show()
+    }
+
+    private fun flushPendingFinishedCall() {
+        val ended = pendingFinishedCall ?: return
+        pendingFinishedCall = null
+        viewLifecycleOwner.lifecycleScope.launch {
+            for (wait in listOf(0L, 5_000L, 10_000L)) { delay(wait); viewModel.load() }
+        }
+        onCallFinished(ended)
     }
 
     override fun onResume() {
@@ -198,6 +256,7 @@ class MyWorkLeadFragment : Fragment() {
         viewModel.selectSection(viewModel.section)
         render(viewModel.state.value)
         DialerChrome.apply(this)
+        flushPendingFinishedCall()
     }
 
     override fun onHiddenChanged(hidden: Boolean) {
@@ -208,6 +267,7 @@ class MyWorkLeadFragment : Fragment() {
             viewModel.selectSection(viewModel.section)
             render(viewModel.state.value)
             DialerChrome.apply(this)
+            flushPendingFinishedCall()
         } else {
             viewModel.pauseSection()
         }
@@ -247,7 +307,7 @@ class MyWorkLeadFragment : Fragment() {
         }
         b.tvWorkLeadError.visibility = if (error != null) View.VISIBLE else View.GONE
         b.tvWorkLeadError.text = error
-        if (!outcomeSaved) onOutcomeVisibility()
+        onOutcomeVisibility()
         state.data?.let {
             renderHeader(it)
             renderAi(it)
@@ -589,24 +649,42 @@ class MyWorkLeadFragment : Fragment() {
         WorkChips.fill(row.workCallChips, chips)
         row.tvWorkCallSummary.visibility = if (call.summary.isNullOrBlank()) View.GONE else View.VISIBLE
         row.tvWorkCallSummary.text = call.summary
-        // Airix opens a call-detail screen (recording, AI review, transcript) here;
-        // MMS has no such screen in the app yet, so call rows are read-only.
-        row.btnWorkCallPlay.visibility = View.GONE
+        val openCall: (View) -> Unit = {
+            call.callId?.let { id ->
+                pushDetail(com.manjugroups.m_connect.ui.telecaller.review.CallDetailFragment.newInstance(id, leadId))
+            }
+        }
+        row.btnWorkCallPlay.visibility = if (!call.recordingUrl.isNullOrBlank() && !call.callId.isNullOrBlank()) View.VISIBLE else View.GONE
+        row.btnWorkCallPlay.setOnClickListener(openCall)
+        if (!call.callId.isNullOrBlank()) row.root.setOnClickListener(openCall)
         return row.root
     }
 
     private fun call() {
         if (!viewModel.canUsePane()) return
-        callPlacedAt = System.currentTimeMillis()
+        val ctx = context ?: return
+        val session = com.manjugroups.m_connect.auth.SessionManager(ctx)
         val lead = viewModel.state.value.data?.lead
-        callLauncher.call(
-            LeadCallRequest(
-                leadId = lead?.id ?: leadId,
-                knownPhone = lead?.mobileNumber ?: item?.phone,
-                displayName = lead?.contactName ?: item?.clientName,
-                purpose = if (item?.let(MyWorkFormat::isFollowUp) == true) CallPurpose.LEAD_FOLLOW_UP else null,
-            ),
+        val otherAssignee = AssignedTelecallerGuard.otherAssignee(
+            lead?.assignedToStaffId ?: item?.assignedToStaffId,
+            lead?.assignedToStaffName ?: item?.agentName,
+            session.staffId,
+            session.userName,
         )
+        val displayName = lead?.contactName ?: item?.clientName
+        AssignedTelecallerGuard.confirmIfAssignedToOther(ctx, displayName, otherAssignee) {
+            callPlacedAt = System.currentTimeMillis()
+            hadCallInSession = true
+            outcomeSaved = false
+            callLauncher.call(
+                LeadCallRequest(
+                    leadId = lead?.id ?: leadId,
+                    knownPhone = lead?.mobileNumber ?: item?.phone,
+                    displayName = displayName,
+                    purpose = if (item?.let(MyWorkFormat::isFollowUp) == true) CallPurpose.LEAD_FOLLOW_UP else null,
+                ),
+            )
+        }
     }
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()

@@ -1262,6 +1262,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        runCatching { com.manjugroups.m_connect.calls.MmsLineKeeper.refreshAsync(applicationContext) }
         lensGateHost?.refresh()
         restoreWindowLayoutAfterResume()
         // Re-derive chrome from the authoritative back-stack state on every

@@ -100,4 +100,18 @@
     <color name="lens_overlay_stroke">#80FFFFFF</color>
     <!-- Round frosted actions on camera overlays (QR scanner gallery button). -->
     <color name="scanner_action_fill">#33FFFFFF</color>
+
+    <!-- Native in-call screen: always dark (brand-blue glow over near-black). -->
+    <color name="call_screen_top">#0B4BA8</color>
+    <color name="call_screen_mid">#0A2550</color>
+    <color name="call_screen_bottom">#070D1A</color>
+    <color name="call_screen_on">#FFFFFF</color>
+    <color name="call_screen_muted">#B3FFFFFF</color>
+    <color name="call_screen_faint">#80FFFFFF</color>
+    <color name="call_screen_glass">#26FFFFFF</color>
+    <color name="call_screen_glass_strong">#33FFFFFF</color>
+    <color name="call_screen_ring">#59FFFFFF</color>
+    <color name="call_screen_on_glass">#0A1424</color>
+    <color name="call_screen_end">#E5484D</color>
+    <color name="call_screen_answer">#1DB954</color>
 </resources>

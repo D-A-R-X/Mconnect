@@ -4080,11 +4080,11 @@ data class MobileDialerMapping(
     val extension: String? = null,
     val token: String? = null,
     val tokenExpiresAt: String? = null,
-    val active: Boolean = false,
+    val active: Boolean? = null,
 )
 
 data class MobileDialerFeatures(
-    val outbound: Boolean = false,
+    val outbound: Boolean? = null,
     val incomingPush: Boolean = false,
     val pickup: Boolean = false,
     val hangup: Boolean = false,

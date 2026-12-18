@@ -77,9 +77,37 @@ object ModernDialerWebViewBridge {
     }
 
     fun isPhoneReady(): Boolean = pageLoaded && phoneRegistered
+    fun isLineInUseElsewhere(): Boolean = lineInUseElsewhere
     fun hasActiveCall(): Boolean = callActive
     fun activeCallNumber(): String? = activeNumber
     fun isCallAnswered(): Boolean = callAnsweredAt != null
+
+    @Volatile private var lineInUseElsewhere = false
+    @Volatile private var screenHolders = 0
+
+    fun acquireScreen() {
+        mainHandler.post { screenHolders++ }
+    }
+
+    fun releaseScreen() {
+        mainHandler.post { if (screenHolders > 0) screenHolders-- }
+    }
+
+    fun adoptWindow(context: Context) {
+        mainHandler.post {
+            val view = webView ?: return@post
+            attachToActivityWindow(context, view)
+        }
+    }
+
+    fun keepMediaAwake() {
+        mainHandler.post {
+            runCatching {
+                webView?.onResume()
+                webView?.resumeTimers()
+            }
+        }
+    }
 
     fun addListener(listener: (DialerEvent) -> Unit) {
         listeners.add(listener)
@@ -180,6 +208,17 @@ object ModernDialerWebViewBridge {
         mainHandler.postDelayed(outgoingSetupTimeout, OUTGOING_SETUP_TIMEOUT_MS)
         send("call", mapOf("destination" to destination))
         return true
+    }
+
+    fun call(
+        rawDestination: String,
+        config: MobileDialerConfigResponse,
+        actor: String,
+    ): Boolean {
+        if (!com.manjugroups.m_connect.calls.OutboundDialerAccess.permits(config, actor)) {
+            return false
+        }
+        return call(rawDestination)
     }
 
     fun pickup() {
@@ -331,6 +370,14 @@ object ModernDialerWebViewBridge {
         // Hand the command to the host page, which posts it to the iframe's
         // contentWindow (the dialer) with the trusted parent origin.
         webView?.evaluateJavascript("window.__mdSend($json)", null)
+        if (type == "call") {
+            emit(
+                DialerEvent(
+                    com.manjugroups.m_connect.calls.ModernDialerEventTypes.LOCAL_CALL_SENT,
+                    mapOf("destination" to (payload["destination"] ?: "")),
+                ),
+            )
+        }
     }
 
     private fun emit(event: DialerEvent) {
@@ -493,6 +540,7 @@ object ModernDialerWebViewBridge {
                 maybeFlush()
             }
             "phone:registered" -> {
+                lineInUseElsewhere = false
                 phoneRegistered = true
                 maybeFlush()
             }
@@ -502,6 +550,7 @@ object ModernDialerWebViewBridge {
                 if (phoneRegistered) maybeFlush()
             }
             "phone:unregistered" -> phoneRegistered = false
+            "phone:conflict", "session:conflict" -> lineInUseElsewhere = true
         }
         emit(DialerEvent(type, parsed))
     }
@@ -538,6 +587,12 @@ object ModernDialerWebViewBridge {
                 audioManager?.mode = android.media.AudioManager.MODE_NORMAL
             }
         }
+        emit(
+            DialerEvent(
+                com.manjugroups.m_connect.calls.ModernDialerEventTypes.LOCAL_CALL_FINISHED,
+                mapOf("status" to status),
+            ),
+        )
     }
 
     private fun attemptMediaRestart(callId: String) {

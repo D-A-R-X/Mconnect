@@ -1,0 +1,430 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Mconnect native in-call screen (answered incoming calls, lead and keypad calls,
+     and the ongoing-call notification's tap target). -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/bg_call_screen">
+
+    <LinearLayout
+        android:id="@+id/inCallContent"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:paddingStart="@dimen/screen_padding_horizontal"
+        android:paddingEnd="@dimen/screen_padding_horizontal"
+        android:paddingBottom="28dp">
+
+        <!-- Top bar: minimise + secure-line label -->
+        <FrameLayout
+            android:layout_width="match_parent"
+            android:layout_height="52dp">
+
+            <ImageButton
+                android:id="@+id/btnInCallMinimize"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:layout_gravity="start|center_vertical"
+                android:background="@drawable/bg_call_glass_round"
+                android:contentDescription="Minimise call"
+                android:padding="10dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_dialer_minimize"
+                android:tint="@color/call_screen_on" />
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <ImageView
+                    android:layout_width="12dp"
+                    android:layout_height="12dp"
+                    android:importantForAccessibility="no"
+                    android:src="@drawable/ic_call_lock" />
+
+                <TextView
+                    android:id="@+id/tvInCallLine"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="6dp"
+                    android:letterSpacing="0.08"
+                    android:text="MCONNECT SECURE LINE"
+                    android:textAppearance="@style/TextAppearance.Mconnect.BrandLabel"
+                    android:textColor="@color/call_screen_muted" />
+            </LinearLayout>
+        </FrameLayout>
+
+        <!-- Caller -->
+        <FrameLayout
+            android:layout_width="220dp"
+            android:layout_height="220dp"
+            android:layout_gravity="center_horizontal"
+            android:layout_marginTop="28dp">
+
+            <View
+                android:id="@+id/inCallRingOuter"
+                android:layout_width="152dp"
+                android:layout_height="152dp"
+                android:layout_gravity="center"
+                android:alpha="0"
+                android:background="@drawable/bg_call_pulse_ring" />
+
+            <View
+                android:id="@+id/inCallRingInner"
+                android:layout_width="152dp"
+                android:layout_height="152dp"
+                android:layout_gravity="center"
+                android:alpha="0"
+                android:background="@drawable/bg_call_pulse_ring" />
+
+            <TextView
+                android:id="@+id/tvInCallAvatar"
+                android:layout_width="132dp"
+                android:layout_height="132dp"
+                android:layout_gravity="center"
+                android:background="@drawable/bg_call_avatar"
+                android:fontFamily="@font/inter_bold"
+                android:gravity="center"
+                android:importantForAccessibility="no"
+                android:textColor="@color/call_screen_on"
+                android:textSize="52sp"
+                tools:text="R" />
+        </FrameLayout>
+
+        <TextView
+            android:id="@+id/tvInCallName"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:ellipsize="end"
+            android:fontFamily="@font/inter_bold"
+            android:gravity="center"
+            android:maxLines="2"
+            android:textColor="@color/call_screen_on"
+            android:textSize="28sp"
+            tools:text="Test Customer" />
+
+        <TextView
+            android:id="@+id/tvInCallNumber"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:fontFamily="@font/geist_mono"
+            android:gravity="center"
+            android:textColor="@color/call_screen_muted"
+            android:textSize="15sp"
+            tools:text="90000 00000" />
+
+        <TextView
+            android:id="@+id/tvInCallStatus"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:gravity="center"
+            android:textAppearance="@style/TextAppearance.Mconnect.Label"
+            android:textColor="@color/call_screen_muted"
+            tools:text="Ringing…" />
+
+        <Chronometer
+            android:id="@+id/chInCallTimer"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:fontFamily="@font/geist_mono_semibold"
+            android:gravity="center"
+            android:textColor="@color/call_screen_on"
+            android:textSize="20sp"
+            android:visibility="gone" />
+
+        <!-- Incoming/outgoing caller context from My Work -->
+        <LinearLayout
+            android:id="@+id/inCallContextCard"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="18dp"
+            android:background="@drawable/bg_call_glass_card"
+            android:orientation="vertical"
+            android:paddingStart="16dp"
+            android:paddingTop="12dp"
+            android:paddingEnd="16dp"
+            android:paddingBottom="12dp"
+            android:visibility="gone"
+            tools:visibility="visible">
+
+            <TextView
+                android:id="@+id/tvInCallContextTag"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center_horizontal"
+                android:background="@drawable/bg_call_glass_round_pill"
+                android:paddingStart="12dp"
+                android:paddingTop="4dp"
+                android:paddingEnd="12dp"
+                android:paddingBottom="4dp"
+                android:textAppearance="@style/TextAppearance.Mconnect.LabelSmall"
+                android:textColor="@color/call_screen_on"
+                tools:text="Follow-up" />
+
+            <LinearLayout
+                android:id="@+id/inCallContextRows"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:orientation="vertical" />
+
+            <TextView
+                android:id="@+id/tvInCallContextNote"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:gravity="center"
+                android:textAppearance="@style/TextAppearance.Mconnect.BodySmall"
+                android:textColor="@color/call_screen_muted"
+                android:visibility="gone"
+                tools:text="Manju Groups · LD-1042"
+                tools:visibility="visible" />
+        </LinearLayout>
+
+        <!-- Live transcript: only shown when the softphone sends turns. -->
+        <LinearLayout
+            android:id="@+id/inCallTranscriptCard"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp"
+            android:background="@drawable/bg_call_glass_card"
+            android:orientation="vertical"
+            android:visibility="gone"
+            tools:visibility="visible">
+
+            <LinearLayout
+                android:id="@+id/inCallTranscriptHeader"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="?attr/selectableItemBackground"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center_vertical"
+                android:minHeight="48dp"
+                android:orientation="horizontal"
+                android:paddingStart="16dp"
+                android:paddingEnd="12dp">
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="Live transcript"
+                    android:textAppearance="@style/TextAppearance.Mconnect.Label"
+                    android:textColor="@color/call_screen_on" />
+
+                <TextView
+                    android:id="@+id/tvInCallTranscriptStatus"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="@dimen/field_gap"
+                    android:textAppearance="@style/TextAppearance.Mconnect.LabelSmall"
+                    android:textColor="@color/call_screen_faint"
+                    tools:text="live" />
+
+                <ImageView
+                    android:id="@+id/ivInCallTranscriptToggle"
+                    android:layout_width="@dimen/back_icon_size"
+                    android:layout_height="@dimen/back_icon_size"
+                    android:contentDescription="Show or hide the transcript"
+                    android:src="@drawable/ic_chevron_down"
+                    app:tint="@color/call_screen_muted" />
+            </LinearLayout>
+
+            <androidx.core.widget.NestedScrollView
+                android:id="@+id/svInCallTranscript"
+                android:layout_width="match_parent"
+                android:layout_height="140dp"
+                android:paddingStart="16dp"
+                android:paddingEnd="16dp"
+                android:paddingBottom="12dp">
+
+                <TextView
+                    android:id="@+id/tvInCallTranscript"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:lineSpacingExtra="4dp"
+                    android:textAppearance="@style/TextAppearance.Mconnect.BodySmall"
+                    android:textColor="@color/call_screen_on"
+                    tools:text="Customer: Hello?\nYou: Hi, this is Mconnect calling about your enquiry." />
+            </androidx.core.widget.NestedScrollView>
+        </LinearLayout>
+
+        <Space
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1" />
+
+        <!-- Decline / Answer while an incoming call rings -->
+        <LinearLayout
+            android:id="@+id/inCallIncomingActions"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:baselineAligned="false"
+            android:orientation="horizontal"
+            android:paddingBottom="12dp"
+            android:visibility="gone"
+            tools:visibility="visible">
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:gravity="center_horizontal"
+                android:orientation="vertical">
+
+                <ImageButton
+                    android:id="@+id/btnInCallDecline"
+                    android:layout_width="@dimen/call_button_large"
+                    android:layout_height="@dimen/call_button_large"
+                    android:background="@drawable/bg_call_end_round"
+                    android:contentDescription="Decline call"
+                    android:padding="20dp"
+                    android:scaleType="fitCenter"
+                    android:src="@drawable/ic_dialer_hangup"
+                    android:tint="@color/call_screen_on" />
+
+                <TextView
+                    style="@style/CallScreenCaption"
+                    android:text="Decline" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:gravity="center_horizontal"
+                android:orientation="vertical">
+
+                <ImageButton
+                    android:id="@+id/btnInCallAnswer"
+                    android:layout_width="@dimen/call_button_large"
+                    android:layout_height="@dimen/call_button_large"
+                    android:background="@drawable/bg_call_round_success"
+                    android:contentDescription="Answer call"
+                    android:padding="20dp"
+                    android:scaleType="fitCenter"
+                    android:src="@drawable/ic_dialer_call"
+                    android:tint="@color/call_screen_on" />
+
+                <TextView
+                    style="@style/CallScreenCaption"
+                    android:text="Answer" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- Frosted panel of round controls -->
+        <LinearLayout
+            android:id="@+id/inCallControls"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="@drawable/bg_call_panel"
+            android:baselineAligned="false"
+            android:orientation="horizontal"
+            android:paddingTop="20dp"
+            android:paddingBottom="16dp">
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:gravity="center_horizontal"
+                android:orientation="vertical">
+
+                <ImageButton
+                    android:id="@+id/btnInCallAudio"
+                    style="@style/CallScreenRound"
+                    android:contentDescription="Audio output"
+                    android:src="@drawable/ic_dialer_earpiece" />
+
+                <TextView
+                    android:id="@+id/tvInCallAudioLabel"
+                    style="@style/CallScreenCaption"
+                    android:text="Phone" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:gravity="center_horizontal"
+                android:orientation="vertical">
+
+                <ImageButton
+                    android:id="@+id/btnInCallMute"
+                    style="@style/CallScreenRound"
+                    android:contentDescription="Mute"
+                    android:src="@drawable/ic_dialer_mic" />
+
+                <TextView
+                    android:id="@+id/tvInCallMuteLabel"
+                    style="@style/CallScreenCaption"
+                    android:text="Mute" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:gravity="center_horizontal"
+                android:orientation="vertical">
+
+                <ImageButton
+                    android:id="@+id/btnInCallHold"
+                    style="@style/CallScreenRound"
+                    android:contentDescription="Hold"
+                    android:src="@drawable/ic_dialer_pause" />
+
+                <TextView
+                    android:id="@+id/tvInCallHoldLabel"
+                    style="@style/CallScreenCaption"
+                    android:text="Hold" />
+            </LinearLayout>
+
+            <!-- Mid-call outcome button (shown when the caller is a lead). -->
+            <LinearLayout
+                android:id="@+id/inCallOutcomeColumn"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:gravity="center_horizontal"
+                android:orientation="vertical"
+                android:visibility="gone"
+                tools:visibility="visible">
+
+                <ImageButton
+                    android:id="@+id/btnInCallOutcome"
+                    style="@style/CallScreenRound"
+                    android:contentDescription="Add call outcome"
+                    android:src="@drawable/ic_my_work_stage_outcome" />
+
+                <TextView
+                    style="@style/CallScreenCaption"
+                    android:text="Outcome" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <ImageButton
+            android:id="@+id/btnInCallHangup"
+            android:layout_width="@dimen/call_button_large"
+            android:layout_height="@dimen/call_button_large"
+            android:layout_gravity="center_horizontal"
+            android:layout_marginTop="24dp"
+            android:background="@drawable/bg_call_end_round"
+            android:contentDescription="End call"
+            android:elevation="6dp"
+            android:padding="20dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_dialer_hangup"
+            android:tint="@color/call_screen_on" />
+    </LinearLayout>
+</FrameLayout>

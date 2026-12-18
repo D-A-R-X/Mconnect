@@ -4,6 +4,7 @@ import com.manjugroups.m_connect.calls.CallDirection
 import com.manjugroups.m_connect.calls.CallManager
 import com.manjugroups.m_connect.calls.CallPhase
 import com.manjugroups.m_connect.calls.CallSnapshot
+import com.manjugroups.m_connect.calls.EndReason
 import com.manjugroups.m_connect.calls.LeadCallRequest
 import com.manjugroups.m_connect.notifications.DialerEvent
 import org.junit.After
@@ -18,14 +19,14 @@ class MyWorkRecentsTest {
     @After fun after() = CallManager.resetForTest()
 
     @Test fun rowsDescribeTheEndedCall() {
-        val answered = CallSnapshot(seq = 1, phase = CallPhase.ENDED, number = "+91 98765 43210", startedAt = 1_000, answeredAt = 3_000, endedAt = 63_000)
+        val answered = CallSnapshot(sessionId = 1, phase = CallPhase.ENDED, number = "+91 98765 43210", startedAt = 1_000, answeredAt = 3_000, endedAt = 63_000)
         assertEquals(MyWorkRecentCall("9876543210", "outgoing", "Answered", 1_000, 60), MyWorkRecents.row(answered))
-        val missed = CallSnapshot(seq = 2, phase = CallPhase.ENDED, direction = CallDirection.INCOMING, number = "04445014242", startedAt = 5, endedAt = 9)
+        val missed = CallSnapshot(sessionId = 2, phase = CallPhase.ENDED, direction = CallDirection.INCOMING, number = "04445014242", startedAt = 5, endedAt = 9)
         assertEquals(MyWorkRecentCall("04445014242", "incoming", "Missed", 5, 0), MyWorkRecents.row(missed))
-        val failed = CallSnapshot(seq = 3, phase = CallPhase.ENDED, number = "9876543210", startedAt = 5, endedAt = 9, failed = true)
+        val failed = CallSnapshot(sessionId = 3, phase = CallPhase.ENDED, number = "9876543210", startedAt = 5, endedAt = 9, endReason = EndReason.FAILED)
         assertEquals("Not connected", MyWorkRecents.row(failed)!!.status)
-        assertNull(MyWorkRecents.row(CallSnapshot(seq = 4, phase = CallPhase.ENDED, number = null)))
-        assertNull(MyWorkRecents.row(CallSnapshot(seq = 5, phase = CallPhase.ENDED, number = "12ab")))
+        assertNull(MyWorkRecents.row(CallSnapshot(sessionId = 4, phase = CallPhase.ENDED, number = null)))
+        assertNull(MyWorkRecents.row(CallSnapshot(sessionId = 5, phase = CallPhase.ENDED, number = "12ab")))
     }
 
     @Test fun transitionObserverSeesStartAndEndOfEachCall() {

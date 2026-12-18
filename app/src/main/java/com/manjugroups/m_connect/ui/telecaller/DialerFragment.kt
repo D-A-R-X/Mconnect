@@ -86,7 +86,7 @@ class DialerFragment : Fragment() {
     private var activeNumber: String? = null
     private var muted: Boolean = false
     private var held: Boolean = false
-    private var agentStatus: String = "unknown"
+    private var agentStatus: String = com.manjugroups.m_connect.calls.CallManager.agentStatus ?: "unknown"
     private var audioRoute: AudioRoute = AudioRoute.PHONE
     private lateinit var recentCallStore: DialerRecentCallStore
 
@@ -628,14 +628,19 @@ class DialerFragment : Fragment() {
 
     private fun handleDialerEvent(event: DialerEvent) {
         when (event.type) {
-            "ready", "phone:registered" -> tvConnection?.text = "Ready"
+            "ready" -> {
+                tvConnection?.text = "Ready"
+                agentStatus = (event.stringPayload("agentStatus") ?: event.stringPayload("status"))?.lowercase() ?: agentStatus
+                renderAgentStatus()
+            }
+            "phone:registered" -> tvConnection?.text = "Ready"
             "phone:unregistered" -> tvConnection?.text = "Offline"
             "phone:state", "phone:status" -> {
                 val state = event.stringPayload("state") ?: event.stringPayload("status")
                 tvConnection?.text = if (state == "registered") "Ready" else "Connecting"
             }
             "agent:status" -> {
-                agentStatus = event.stringPayload("status") ?: agentStatus
+                agentStatus = (event.stringPayload("agentStatus") ?: event.stringPayload("status"))?.lowercase() ?: agentStatus
                 renderAgentStatus()
             }
             "agent:status-error" -> toastSafe("Could not update dialer status", Toast.LENGTH_LONG)

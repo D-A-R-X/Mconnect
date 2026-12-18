@@ -38,10 +38,16 @@ object SessionTeardown {
     fun run(context: Context) {
         val appCtx = context.applicationContext
 
-        // 1. The tracking foreground service. Its notification is ongoing and
-        //    cancelAll() below cannot remove it — only stopping the service can.
+        // 1. The tracking foreground service & Mconnect call line service.
         runCatching {
             com.manjugroups.m_connect.geotrack.service.GeoTrackService.stop(appCtx)
+        }
+        runCatching {
+            com.manjugroups.m_connect.calls.MmsLineKeeper.stop(appCtx, "logout")
+        }
+        runCatching {
+            com.manjugroups.m_connect.calls.CallManager.onSessionChanged()
+            com.manjugroups.m_connect.calls.OutboundDialerAccess.clear()
         }
 
         // 2. Every notification this app has posted. A catch-all rather than a

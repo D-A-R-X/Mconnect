@@ -375,7 +375,8 @@ class CallOutcomeSheet(
         clearError()
         ButtonLoader.start(b.btnOutcomeSave, "Saving…")
         scope.launch {
-            val result = saver.save(target, d)
+            // Fresh idempotencyKey per Save tap while preserving any already-created follow-up/visit/ticket IDs.
+            val result = saver.save(target, d.copy(saveNonce = null))
             saving = false
             ButtonLoader.stop(b.btnOutcomeSave)
             when (result) {

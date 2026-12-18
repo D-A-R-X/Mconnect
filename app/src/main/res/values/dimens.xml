@@ -42,4 +42,8 @@
     <!-- Clock-In Area screen -->
     <dimen name="clock_in_pin_top_margin">110dp</dimen>
     <dimen name="clock_in_sheet_total_height">442dp</dimen>
+
+    <!-- Native in-call screen -->
+    <dimen name="call_button_large">72dp</dimen>
+    <dimen name="call_button_icon">26dp</dimen>
 </resources>

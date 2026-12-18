@@ -82,6 +82,7 @@ class MyWorkFragment : Fragment() {
     private var stageViews = emptyList<StageViews>()
     private var navigationBottomInset = 0
     private var lastQueueLabels: List<String> = emptyList()
+    private val collapsedSections = mutableSetOf<String>()
     private val presentation = EmbeddedKeypadState()
     private val keypad = MyWorkKeypadController(this, presentation, { workSource }, callLauncher) { visible ->
         updatePresentation(refreshOnReturn = !visible)
@@ -134,6 +135,10 @@ class MyWorkFragment : Fragment() {
             onBanner = { },
             onOutcome = ::openOutcome,
             onNotConnected = { reschedule -> if (reschedule) rescheduleRetry() else viewModel.dismissNotConnected() },
+            onToggleSection = { sectionId ->
+                if (!collapsedSections.add(sectionId)) collapsedSections.remove(sectionId)
+                adapter.submitList(buildRows(viewModel.state.value))
+            },
         )
         val lm = LinearLayoutManager(requireContext())
         binding.myWorkList.layoutManager = lm
@@ -172,8 +177,12 @@ class MyWorkFragment : Fragment() {
             dismissWorkModal = sheet::dismiss
             sheet.show()
         }
-        // Airix's call-review list and App users queue aren't part of MMS.
-        binding.btnMyWorkCalls.visibility = View.GONE
+        // Calls & recordings review list; App users queue stays hidden (Aivida-only).
+        binding.btnMyWorkCalls.visibility = View.VISIBLE
+        binding.btnMyWorkCalls.setOnClickListener {
+            hideKeyboard()
+            pushDetail(com.manjugroups.m_connect.ui.telecaller.review.CallsFragment())
+        }
         binding.btnMyWorkAppUsers.visibility = View.GONE
         binding.btnMyWorkRetry.setOnClickListener { if (presentation.workVisible) viewModel.refresh(userInitiated = true) }
         // The ongoing call shows in the MMS dialer screen.
@@ -586,8 +595,27 @@ class MyWorkFragment : Fragment() {
             val day = state.day?.takeIf { state.filters.datePreset == WorkDatePreset.TODAY }
             if (counts.goal > 0 || state.items.isNotEmpty() || day != null) rows += WorkRow.Progress(counts, title, day)
         }
-        state.items.forEach { rows += WorkRow.Work(it, state.nowMs, showAgent) }
-        if (state.hasMore || state.loadingMore) rows += WorkRow.LoadingMore
+        var leadsExpanded = true
+        if (state.items.isNotEmpty()) {
+            val stageHeader = when (state.filters.stage) {
+                WorkStage.TO_CALL -> if (state.filters.queue == WorkQueue.ALL) "Leads to call" else "${state.filters.queue.label} · To call"
+                WorkStage.AI_REVIEW -> if (state.filters.queue == WorkQueue.ALL) "Leads - AI review" else "${state.filters.queue.label} · AI review"
+                WorkStage.OUTCOME -> if (state.filters.queue == WorkQueue.ALL) "Leads - save outcome" else "${state.filters.queue.label} · Outcome"
+                WorkStage.COMPLETED -> if (state.filters.queue == WorkQueue.ALL) "Leads - completed" else "${state.filters.queue.label} · Completed"
+            }
+            val stageSectionId = "stage_${state.filters.stage.name.lowercase()}_${state.filters.queue.wire}"
+            leadsExpanded = stageSectionId !in collapsedSections
+            val stageTotal = if (state.filters.queue == WorkQueue.ALL) {
+                state.counts?.stageCount(state.filters.stage) ?: state.items.size
+            } else {
+                state.counts?.queueStageCounts?.get(state.filters.queue.wire)?.get(state.filters.stage.wire) ?: state.items.size
+            }
+            rows += WorkRow.CategoryHeader(stageSectionId, stageHeader, stageTotal, leadsExpanded)
+        }
+        if (leadsExpanded) {
+            state.items.forEach { rows += WorkRow.Work(it, state.nowMs, showAgent) }
+            if (state.hasMore || state.loadingMore) rows += WorkRow.LoadingMore
+        }
         return rows
     }
 
@@ -626,7 +654,9 @@ class MyWorkFragment : Fragment() {
             item == null -> viewModel.onCallEnded()
             snapshot.answeredAt != null -> {
                 viewModel.onCallEnded()
-                if (item.kind != "call_review") openOutcome(item)
+                if (item.kind != "call_review" && !com.manjugroups.m_connect.calls.CallOutcomeLedger.wasSaved(snapshot.sessionId)) {
+                    openOutcome(item)
+                }
             }
             else -> viewModel.onCallEnded(item.leadId ?: item.coreLeadId, item.phone, snapshot.startedAt)
         }
@@ -734,13 +764,20 @@ class MyWorkFragment : Fragment() {
     }
 
     private fun call(item: MissionItem) {
+        val ctx = context ?: return
+        val session = SessionManager(ctx)
+        val otherAssignee = AssignedTelecallerGuard.otherAssignee(
+            item.assignedToStaffId, item.agentName, session.staffId, session.userName,
+        )
         val request = LeadCallRequest(
             leadId = item.leadId ?: item.coreLeadId,
             knownPhone = item.phone,
             displayName = MyWorkFormat.displayName(item).takeIf { item.clientName != null },
             purpose = if (MyWorkFormat.isFollowUp(item)) CallPurpose.LEAD_FOLLOW_UP else null,
         )
-        if (callLauncher.call(request)) lastCalled = item to System.currentTimeMillis()
+        AssignedTelecallerGuard.confirmIfAssignedToOther(ctx, MyWorkFormat.displayName(item), otherAssignee) {
+            if (callLauncher.call(request)) lastCalled = item to System.currentTimeMillis()
+        }
     }
 
     companion object {

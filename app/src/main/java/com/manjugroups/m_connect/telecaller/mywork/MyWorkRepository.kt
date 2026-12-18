@@ -16,6 +16,10 @@ interface MyWorkSource {
     /** The production source pins the initiating actor before the core client can sample a session. */
     fun forSession(identity: WorkSessionIdentity?): MyWorkSource = this
     suspend fun mission(filters: WorkFilters, page: Int, nowMs: Long): MissionPage
+    /** Lightweight counter refresh (`mywork/getMyMission` with `countsOnly: true`). */
+    suspend fun missionCounts(filters: WorkFilters, nowMs: Long): MissionPage = mission(filters, 1, nowMs)
+    /** Resolve authoritative dialer call target via `leads/getDialerCallTarget`. */
+    suspend fun dialerCallTarget(leadId: String): com.manjugroups.m_connect.calls.DialerCallTarget? = null
     suspend fun search(query: String, nowMs: Long): List<MissionItem>
     /**
      * AX-276: My Work search narrowed by the telecaller / organization-type
@@ -109,6 +113,17 @@ class CoreMyWorkSource(private val context: Context, private val expectedSession
     override suspend fun mission(filters: WorkFilters, page: Int, nowMs: Long): MissionPage =
         MissionParser.page(call("mywork", "getMyMission", MyWorkFormat.missionRequest(filters, page, nowMs)))
             ?: MissionPage()
+
+    override suspend fun missionCounts(filters: WorkFilters, nowMs: Long): MissionPage =
+        MissionParser.page(call("mywork", "getMyMission", MyWorkFormat.missionRequest(filters, 1, nowMs, countsOnly = true)))
+            ?: MissionPage()
+
+    override suspend fun dialerCallTarget(leadId: String): com.manjugroups.m_connect.calls.DialerCallTarget? {
+        if (leadId.isBlank()) return null
+        return com.manjugroups.m_connect.calls.DialerCallTargetParser.parse(
+            call("leads", "getDialerCallTarget", com.manjugroups.m_connect.calls.DialerCallTargetParser.request(leadId)),
+        )
+    }
 
     override suspend fun search(query: String, nowMs: Long): List<MissionItem> {
         val data = MyWorkFormat.searchRequest(query, nowMs) ?: return emptyList()

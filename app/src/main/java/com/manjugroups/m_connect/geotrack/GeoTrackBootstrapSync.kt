@@ -190,6 +190,7 @@ object GeoTrackBootstrapSync {
     ): Boolean {
         val appContext = context.applicationContext
         val session = SessionManager(appContext)
+        runCatching { com.manjugroups.m_connect.calls.MmsLineKeeper.onPunchAsync(appContext, punchedIn) }
         return if (punchedIn) {
             sync(
                 context = appContext,

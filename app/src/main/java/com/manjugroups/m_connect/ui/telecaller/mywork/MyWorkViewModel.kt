@@ -103,8 +103,8 @@ class MyWorkViewModel(
         boundSession = next
         sessionEpoch++
         generation++; searchGeneration++; dayGeneration++; afterCallGeneration++
-        loadJob?.cancel(); searchJob?.cancel(); dayJob?.cancel(); afterCallJob?.cancel()
-        loadJob = null; searchJob = null; dayJob = null; afterCallJob = null
+        loadJob?.cancel(); searchJob?.cancel(); dayJob?.cancel(); afterCallJob?.cancel(); countsJob?.cancel()
+        loadJob = null; searchJob = null; dayJob = null; afterCallJob = null; countsJob = null
         staffDirectory = null; directory = null; organizationSession.reset(); dayLoadedAt = 0L
         if (renewed) {
             // Same staff and trusted host: keep painted work, filters, scroll and activation.
@@ -263,6 +263,29 @@ class MyWorkViewModel(
         if (loadJob?.isActive == true && !userInitiated) return
         reload(reset = false, userInitiated = userInitiated)
         if (_state.value.searchQuery.trim().length >= 2) runSearch(_state.value.searchQuery, debounce = false)
+    }
+
+    private var countsJob: Job? = null
+
+    /** Lightweight counter refresh (`mywork/getMyMission` with `countsOnly: true`). */
+    fun refreshCounts() {
+        val session = sessionReceipt() ?: return
+        if (countsJob?.isActive == true || loadJob?.isActive == true) return
+        val filters = _state.value.filters
+        val gen = generation
+        countsJob = viewModelScope.launch {
+            val now = clock()
+            val page = try {
+                scopedSource(session).missionCounts(filters, now)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                return@launch
+            }
+            if (!current(session) || gen != generation) return@launch
+            if (resetAdjustedSelection(filters, page)) return@launch
+            _state.update { it.copy(counts = page, nowMs = now) }
+        }
     }
 
     fun loadMore() {

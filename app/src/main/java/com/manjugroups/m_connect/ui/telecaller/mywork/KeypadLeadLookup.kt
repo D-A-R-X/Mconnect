@@ -5,7 +5,13 @@ import com.manjugroups.m_connect.telecaller.mywork.MissionItem
 import com.manjugroups.m_connect.telecaller.mywork.WorkSessionIdentity
 
 
-data class KeypadMatchedLead(val coreLeadId: String, val name: String, val number: String)
+data class KeypadMatchedLead(
+    val coreLeadId: String,
+    val name: String,
+    val number: String,
+    val assignedToStaffId: String? = null,
+    val assignedToStaffName: String? = null,
+)
 enum class KeypadLookupStatus { IDLE, LOADING, FOUND, CHOOSE, NO_MATCH, UNAVAILABLE }
 
 /** Consumes already-authorized mission rows only; this is not a phone-directory grant. */
@@ -22,6 +28,7 @@ object KeypadLeadMatcher {
     fun match(rows: List<MissionItem>, draft: String): Result {
         val query = canonicalNumber(draft) ?: return Result(emptyList(), KeypadLookupStatus.UNAVAILABLE)
         val byCoreId = linkedMapOf<String, Projection>()
+        val assignees = linkedMapOf<String, Pair<String?, String?>>()
         for (row in rows) {
             val id = row.coreLeadId?.trim()?.takeIf { it.isNotEmpty() } ?: continue
             val projection = Projection(
@@ -35,11 +42,18 @@ object KeypadLeadMatcher {
                 return Result(emptyList(), KeypadLookupStatus.UNAVAILABLE)
             }
             byCoreId[id] = projection
+            val staffId = row.assignedToStaffId?.trim()?.takeIf { it.isNotEmpty() }
+            val staffName = row.agentName?.trim()?.takeIf { it.isNotEmpty() }
+            if (staffId != null || staffName != null) {
+                val prev = assignees[id]
+                assignees[id] = (prev?.first ?: staffId) to (prev?.second ?: staffName)
+            }
         }
         val candidates = byCoreId.mapNotNull { (id, row) ->
             val name = row.name ?: return@mapNotNull null
             val number = row.number?.takeIf { it == query } ?: return@mapNotNull null
-            KeypadMatchedLead(id, name, number)
+            val assignee = assignees[id]
+            KeypadMatchedLead(id, name, number, assignee?.first, assignee?.second)
         }
         val status = when (candidates.size) {
             0 -> KeypadLookupStatus.NO_MATCH

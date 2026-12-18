@@ -75,6 +75,7 @@ class MconnectApp : Application(), ImageLoaderFactory {
         }.start()
 
         PushTokenManager.ensureFirebaseInitialized(this)
+        com.manjugroups.m_connect.calls.CallManager.init(this)
         createNotificationChannels()
     }
 

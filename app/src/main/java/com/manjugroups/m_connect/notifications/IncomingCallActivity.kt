@@ -342,27 +342,15 @@ class IncomingCallActivity : AppCompatActivity() {
                         check(config.configured && !config.mapping?.token.isNullOrBlank()) {
                             "Modern Dialer is not configured"
                         }
-                        ModernDialerWebViewBridge.ensureLoaded(this@IncomingCallActivity, config)
-                        ModernDialerWebViewBridge.pickup()
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                            startForegroundService(
-                                ModernDialerCallController.serviceIntent(
-                                    this@IncomingCallActivity,
-                                    intent,
-                                    ModernDialerCallController.ACTION_KEEP_ACTIVE,
-                                )
-                            )
-                        } else {
-                            startService(
-                                ModernDialerCallController.serviceIntent(
-                                    this@IncomingCallActivity,
-                                    intent,
-                                    ModernDialerCallController.ACTION_KEEP_ACTIVE,
-                                )
-                            )
-                        }
+                        com.manjugroups.m_connect.calls.CallManager.onPickupAccepted(
+                            this@IncomingCallActivity,
+                            intent,
+                            config,
+                        )
+                        finish()
                     }
                     ModernDialerCallController.ACTION_REJECT -> {
+                        com.manjugroups.m_connect.calls.CallManager.onDeclined()
                         ModernDialerWebViewBridge.reject()
                         ModernDialerCallController.clearCallNotifications(this@IncomingCallActivity)
                         stopService(
@@ -449,6 +437,8 @@ class IncomingCallActivity : AppCompatActivity() {
     }
 
     private fun startIncomingAlert() {
+        // CallStyle incoming notification already plays the ringtone on CHANNEL_RINGING; never ring twice.
+        if (ModernDialerCallController.isIncomingNotificationActive(this)) return
         val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
             ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
         ringtone = runCatching {
